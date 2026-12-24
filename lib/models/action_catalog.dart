@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart';
+
 /// Action definitions mirroring ActionCatalog.kt — every permission-free
 /// (🟢) action from Key Mapper's list, grouped by category.
 class ActionDef {
@@ -46,8 +48,8 @@ const List<ActionDef> kActionCatalog = [
   ActionDef('open_url', 'Open URL', kGroupApps, paramHint: 'https://...'),
   ActionDef('send_intent', 'Send intent', kGroupApps,
       paramHint: 'android.intent.action...'),
-  ActionDef('launch_voice_assistant', 'Launch voice assistant', kGroupApps),
-  ActionDef('launch_device_assistant', 'Launch device assistant', kGroupApps),
+  ActionDef('launch_voice_assistant', 'Voice assistant', kGroupApps),
+  ActionDef('launch_device_assistant', 'Device assistant', kGroupApps),
   ActionDef('open_camera', 'Open camera', kGroupApps),
   ActionDef('open_settings', 'Open settings', kGroupApps),
 
@@ -154,3 +156,80 @@ ActionDef? findActionDef(String id) {
   }
   return null;
 }
+
+/// Icon shown next to an action on the home list, in the action picker and
+/// in the editor (v2 mockup style: thin line icons).
+IconData actionIconFor(String id) => switch (id) {
+      'open_app' => Icons.bolt_rounded,
+      'launch_app' || 'launch_app_shortcut' => Icons.north_east_rounded,
+      'open_url' => Icons.language_rounded,
+      'send_intent' => Icons.send_outlined,
+      'launch_voice_assistant' ||
+      'launch_device_assistant' =>
+        Icons.mic_none_rounded,
+      'open_camera' => Icons.photo_camera_outlined,
+      'open_settings' => Icons.tune_rounded,
+      'expand_notifications' ||
+      'toggle_notifications' =>
+        Icons.notifications_none_rounded,
+      'expand_quick_settings' ||
+      'toggle_quick_settings' =>
+        Icons.tune_rounded,
+      'go_back' => Icons.arrow_back_rounded,
+      'go_home' => Icons.home_outlined,
+      'open_recents' => Icons.view_agenda_outlined,
+      'go_last_app' => Icons.swap_horiz_rounded,
+      'flashlight_toggle' ||
+      'flashlight_on' ||
+      'flashlight_off' ||
+      'flashlight_brightness' =>
+        Icons.bolt_rounded,
+      'volume_up' || 'increase_stream' => Icons.volume_up_rounded,
+      'volume_down' || 'decrease_stream' => Icons.volume_down_rounded,
+      'show_volume_dialog' => Icons.volume_up_outlined,
+      'cycle_ringer' ||
+      'cycle_ringer_normal_vibrate' ||
+      'change_ringer' =>
+        Icons.music_note_rounded,
+      'unmute_volume' || 'mute_volume' || 'toggle_mute' => Icons.volume_off_rounded,
+      'mute_mic' || 'unmute_mic' || 'toggle_mute_mic' => Icons.mic_off_outlined,
+      'screenshot' => Icons.crop_free_rounded,
+      'circle_to_search' => Icons.search_rounded,
+      'play_sound' => Icons.play_circle_outline_rounded,
+      'media_pause' || 'media_pause_app' => Icons.pause_rounded,
+      'media_resume' || 'media_resume_app' => Icons.play_arrow_rounded,
+      'media_play_pause' || 'media_play_pause_app' => Icons.play_arrow_rounded,
+      'media_next' || 'media_next_app' || 'media_step_forward' || 'media_step_forward_app' =>
+        Icons.skip_next_rounded,
+      'media_previous' ||
+      'media_previous_app' ||
+      'media_step_backward' ||
+      'media_step_backward_app' =>
+        Icons.skip_previous_rounded,
+      'media_fast_forward' || 'media_fast_forward_app' => Icons.fast_forward_rounded,
+      'media_rewind' || 'media_rewind_app' => Icons.fast_rewind_rounded,
+      'media_stop' || 'media_stop_app' => Icons.stop_rounded,
+      'lock_device' || 'secure_lock' => Icons.lock_outline_rounded,
+      'sleep_wake' => Icons.power_settings_new_rounded,
+      'cut' => Icons.content_cut_rounded,
+      'copy' => Icons.content_copy_rounded,
+      'paste' => Icons.content_paste_rounded,
+      'move_cursor' => Icons.open_with_rounded,
+      'select_word' || 'select_all' => Icons.text_fields_rounded,
+      'toggle_keyboard' ||
+      'show_keyboard' ||
+      'hide_keyboard' ||
+      'keyboard_enter' ||
+      'switch_keyboard' ||
+      'cycle_keyboard_language' ||
+      'cycle_keyboards' =>
+        Icons.keyboard_alt_outlined,
+      'start_call' => Icons.call_outlined,
+      'compose_sms' => Icons.sms_outlined,
+      'show_message' => Icons.chat_bubble_outline_rounded,
+      'vibrate' => Icons.vibration_rounded,
+      'do_nothing' => Icons.block_rounded,
+      'set_variable' => Icons.data_object_rounded,
+      'modify_variable' => Icons.code_rounded,
+      _ => Icons.bolt_rounded,
+    };

@@ -278,11 +278,11 @@ class _KeyShiftHomeScreenState extends State<KeyShiftHomeScreen>
       context: context,
       backgroundColor: KeyShiftColors.surface,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) => SafeArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -319,11 +319,10 @@ class _KeyShiftHomeScreenState extends State<KeyShiftHomeScreen>
                           ],
                         ),
                       ),
-                      Switch(
+                      KeyShiftToggle(
                         value: _vibrateOnTrigger,
-                        activeThumbColor: Colors.black,
-                        activeTrackColor: KeyShiftColors.lime,
-                        onChanged: (v) async {
+                        onTap: () async {
+                          final v = !_vibrateOnTrigger;
                           setSheetState(() => _vibrateOnTrigger = v);
                           setState(() => _vibrateOnTrigger = v);
                           await PlatformService.setVibrateOnTrigger(v);
@@ -407,6 +406,8 @@ class _KeyShiftHomeScreenState extends State<KeyShiftHomeScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: KeyShiftColors.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: const Text('Diagnostics & Setup',
             style: TextStyle(
                 color: KeyShiftColors.white, fontWeight: FontWeight.w700)),

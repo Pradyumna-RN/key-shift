@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
 import 'bouncing_pressable.dart';
+import 'key_shift_home.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // App model (passed from app_picker_sheet host)
@@ -20,7 +21,7 @@ class InstalledAppItem {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// App Picker Sheet — iOS Files / Shortcuts style modal sheet
+// App Picker Sheet — v2 dark sheet (olive selection, lime accents)
 // ─────────────────────────────────────────────────────────────────────────────
 
 class AppPickerSheet extends StatefulWidget {
@@ -43,6 +44,7 @@ class AppPickerSheet extends StatefulWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.55),
       // iOS drawer spring: response ~300ms, critically damped
       transitionAnimationController: AnimationController(
         vsync: Navigator.of(context),
@@ -72,247 +74,233 @@ class _AppPickerSheetState extends State<AppPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bg = isDark ? AppTheme.darkSurface : AppTheme.lightSurface;
-    final sep = isDark ? AppTheme.darkSeparator : AppTheme.lightSeparator;
-
-    final filtered = _query.isEmpty
+    final q = _query.trim().toLowerCase();
+    final filtered = q.isEmpty
         ? widget.apps
         : widget.apps.where((a) {
-            final q = _query.toLowerCase();
             return a.appName.toLowerCase().contains(q) ||
                 a.packageName.toLowerCase().contains(q);
           }).toList();
+    final media = MediaQuery.of(context);
 
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.84,
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-      ),
-      child: Column(
-        children: [
-          // ── Grab handle ─────────────────────────────────────────────────
-          Center(
-            child: Container(
-              margin: const EdgeInsets.only(top: 8, bottom: 4),
-              width: 36,
-              height: 5,
-              decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF48484A) : const Color(0xFFD1D1D6),
-                borderRadius: BorderRadius.circular(2.5),
+    return Padding(
+      padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+      child: Container(
+        height: media.size.height * 0.88,
+        decoration: const BoxDecoration(
+          color: KeyShiftColors.surface,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: Column(
+          children: [
+            // ── Grab handle ─────────────────────────────────────────────
+            Center(
+              child: Container(
+                margin: const EdgeInsets.only(top: 10),
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: KeyShiftColors.handle,
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
             ),
-          ),
 
-          // ── Header: title + close ────────────────────────────────────────
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 16, 0),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Select App', style: AppTheme.headline(isDark)),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${widget.apps.length} apps installed',
-                        style: AppTheme.footnote(isDark),
-                      ),
-                    ],
-                  ),
-                ),
-                BouncingPressable(
-                  scaleTarget: 0.90,
-                  onTap: () => Navigator.pop(context),
-                  child: Container(
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? AppTheme.darkSurfaceElevated
-                          : AppTheme.lightSurfaceElevated,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      Icons.close,
-                      size: 16,
-                      color: isDark
-                          ? AppTheme.darkTextSecondary
-                          : AppTheme.lightTextSecondary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // ── iOS-style search field ───────────────────────────────────────
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Container(
-              height: 36,
-              decoration: BoxDecoration(
-                color: isDark ? AppTheme.darkSurfaceElevated : AppTheme.lightSurfaceElevated,
-                borderRadius: BorderRadius.circular(10),
-              ),
+            // ── Header ──────────────────────────────────────────────────
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 12, 0),
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  const SizedBox(width: 10),
-                  Icon(
-                    Icons.search,
-                    size: 18,
-                    color: isDark ? AppTheme.darkTextMuted : AppTheme.lightTextMuted,
-                  ),
-                  const SizedBox(width: 6),
                   Expanded(
-                    child: TextField(
-                      controller: _searchCtrl,
-                      style: AppTheme.body(isDark).copyWith(fontSize: 15),
-                      cursorColor: isDark ? AppTheme.primaryDark : AppTheme.primary,
-                      decoration: InputDecoration(
-                        hintText: 'Search',
-                        hintStyle: AppTheme.body(isDark).copyWith(
-                          fontSize: 15,
-                          color: isDark ? AppTheme.darkTextMuted : AppTheme.lightTextMuted,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Choose app',
+                          style: TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.5,
+                            color: KeyShiftColors.white,
+                          ),
                         ),
-                        border: InputBorder.none,
-                        isDense: true,
-                        contentPadding: EdgeInsets.zero,
-                        suffixIcon: _query.isNotEmpty
-                            ? GestureDetector(
-                                onTap: () {
-                                  _searchCtrl.clear();
-                                  setState(() => _query = '');
-                                },
-                                child: Icon(
-                                  Icons.cancel,
-                                  size: 16,
-                                  color: isDark
-                                      ? AppTheme.darkTextMuted
-                                      : AppTheme.lightTextMuted,
-                                ),
-                              )
-                            : null,
-                      ),
-                      onChanged: (v) => setState(() => _query = v),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${widget.apps.length} apps installed',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: KeyShiftColors.muted,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  BouncingPressable(
+                    scaleTarget: 0.9,
+                    onTap: () => Navigator.pop(context),
+                    borderRadius: BorderRadius.circular(20),
+                    child: const Padding(
+                      padding: EdgeInsets.all(8),
+                      child: Icon(Icons.close_rounded,
+                          color: KeyShiftColors.mutedLight, size: 26),
+                    ),
+                  ),
                 ],
               ),
             ),
-          ),
 
-          Divider(color: sep, height: 0.5, thickness: 0.5),
-
-          // ── App list ─────────────────────────────────────────────────────
-          Expanded(
-            child: filtered.isEmpty
-                ? Center(
-                    child: Text(
-                      'No results for "$_query"',
-                      style: AppTheme.footnote(isDark),
-                    ),
-                  )
-                : ListView.separated(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.only(bottom: 24),
-                    itemCount: filtered.length,
-                    separatorBuilder: (_, i) => Padding(
-                      padding: const EdgeInsets.only(left: 72),
-                      child: Divider(color: sep, height: 0.5, thickness: 0.5),
-                    ),
-                    itemBuilder: (_, i) {
-                      final app = filtered[i];
-                      final selected =
-                          app.packageName == widget.currentlySelectedPackage;
-
-                      return BouncingPressable(
-                        scaleTarget: 0.985,
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          Navigator.pop(context, app);
-                        },
-                        child: Container(
-                          color: selected
-                              ? (isDark ? AppTheme.primaryDark : AppTheme.primary)
-                                  .withValues(alpha: 0.08)
-                              : Colors.transparent,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 10,
-                          ),
-                          child: Row(
-                            children: [
-                              // iOS-style rounded square icon
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(10),
-                                child: SizedBox(
-                                  width: 44,
-                                  height: 44,
-                                  child: app.icon != null
-                                      ? Image.memory(app.icon!, fit: BoxFit.cover)
-                                      : Container(
-                                          color: isDark
-                                              ? AppTheme.darkSurfaceElevated
-                                              : AppTheme.lightSurfaceElevated,
-                                          child: Icon(
-                                            Icons.android,
-                                            color: isDark
-                                                ? AppTheme.darkTextMuted
-                                                : AppTheme.lightTextMuted,
-                                            size: 26,
-                                          ),
-                                        ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      app.appName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: AppTheme.body(isDark).copyWith(
-                                        fontWeight: FontWeight.w500,
-                                        color: selected
-                                            ? (isDark
-                                                ? AppTheme.primaryDark
-                                                : AppTheme.primary)
-                                            : (isDark
-                                                ? AppTheme.darkTextPrimary
-                                                : AppTheme.lightTextPrimary),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      app.packageName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: AppTheme.caption1(isDark),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (selected)
-                                Icon(
-                                  Icons.check,
-                                  size: 20,
-                                  color: isDark ? AppTheme.primaryDark : AppTheme.primary,
-                                ),
-                            ],
-                          ),
+            // ── Search pill ─────────────────────────────────────────────
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+              child: Container(
+                height: 46,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  color: KeyShiftColors.surfaceElevated,
+                  borderRadius: BorderRadius.circular(23),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.search_rounded,
+                        color: KeyShiftColors.muted, size: 21),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: _searchCtrl,
+                        style: const TextStyle(
+                            color: KeyShiftColors.white, fontSize: 16),
+                        cursorColor: KeyShiftColors.lime,
+                        decoration: InputDecoration(
+                          hintText: 'Search apps',
+                          hintStyle: const TextStyle(
+                              color: KeyShiftColors.muted, fontSize: 16),
+                          border: InputBorder.none,
+                          isDense: true,
+                          contentPadding: EdgeInsets.zero,
+                          suffixIcon: _query.isNotEmpty
+                              ? GestureDetector(
+                                  onTap: () {
+                                    _searchCtrl.clear();
+                                    setState(() => _query = '');
+                                  },
+                                  child: const Icon(Icons.cancel_rounded,
+                                      color: KeyShiftColors.muted, size: 18),
+                                )
+                              : null,
                         ),
-                      );
-                    },
-                  ),
-          ),
-        ],
+                        onChanged: (v) => setState(() => _query = v),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // ── App list ────────────────────────────────────────────────
+            Expanded(
+              child: filtered.isEmpty
+                  ? Center(
+                      child: Text(
+                        q.isEmpty ? 'No apps found' : 'No results for "$_query"',
+                        style: const TextStyle(
+                            fontSize: 15, color: KeyShiftColors.muted),
+                      ),
+                    )
+                  : ListView.builder(
+                      physics: const BouncingScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+                      itemCount: filtered.length,
+                      itemBuilder: (_, i) {
+                        final app = filtered[i];
+                        final selected =
+                            app.packageName == widget.currentlySelectedPackage;
+                        return BouncingPressable(
+                          scaleTarget: 0.98,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            Navigator.pop(context, app);
+                          },
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 140),
+                            height: 58,
+                            margin: const EdgeInsets.symmetric(vertical: 2),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? KeyShiftColors.olive
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Row(
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: SizedBox(
+                                    width: 40,
+                                    height: 40,
+                                    child: app.icon != null
+                                        ? Image.memory(app.icon!,
+                                            fit: BoxFit.cover)
+                                        : Container(
+                                            color: KeyShiftColors
+                                                .surfaceElevated,
+                                            child: Icon(
+                                              Icons.android_rounded,
+                                              color: selected
+                                                  ? KeyShiftColors.lime
+                                                  : KeyShiftColors.muted,
+                                              size: 24,
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        app.appName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 16.5,
+                                          fontWeight: selected
+                                              ? FontWeight.w700
+                                              : FontWeight.w600,
+                                          color: KeyShiftColors.white,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        app.packageName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: KeyShiftColors.muted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (selected)
+                                  const Padding(
+                                    padding: EdgeInsets.only(right: 6),
+                                    child: Icon(Icons.check_rounded,
+                                        size: 22, color: KeyShiftColors.lime),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

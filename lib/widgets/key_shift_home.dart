@@ -1,27 +1,115 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../models/action_catalog.dart';
 import '../models/shortcut.dart';
 import 'bouncing_pressable.dart';
 
-IconData shortcutIcon(String action) => switch (action) {
-      kActionOpenApp || kActionLaunchApp => Icons.north_east_rounded,
-      kActionScreenshot => Icons.crop_square_rounded,
-      kActionVibrate || kActionSilent || kActionRing || kActionCycleRinger =>
-        Icons.music_note_rounded,
-      kActionCircleToSearch => Icons.search_rounded,
-      _ => Icons.bolt_rounded,
-    };
+IconData shortcutIcon(String action) => actionIconFor(action);
 
+/// Palette sampled from the v2 mockups.
 class KeyShiftColors {
-  static const bg = Color(0xFF0B0B0B);
-  static const surface = Color(0xFF1A1A1C);
-  static const surfaceElevated = Color(0xFF252528);
-  static const divider = Color(0xFF2C2C2E);
-  static const lime = Color(0xFFC8FF3E);
-  static const orange = Color(0xFFFF5A1F);
+  static const bg = Color(0xFF0B0B0C);
+  static const surface = Color(0xFF17171A);
+  static const surfaceElevated = Color(0xFF24242A);
+  static const segmentSelected = Color(0xFF2C2C32);
+  static const olive = Color(0xFF26301A);
+  static const border = Color(0xFF2B2B30);
+  static const chipBorder = Color(0xFF34343A);
+  static const divider = Color(0xFF26262B);
+  static const lime = Color(0xFFC6F94A);
+  static const orange = Color(0xFFFF5B22);
+  static const recordingBg = Color(0xFF2B160E);
   static const white = Colors.white;
-  static const muted = Color(0xFF9E9EA3);
+  static const offWhite = Color(0xFFE7E7EC);
+  static const muted = Color(0xFF8E8E93);
+  static const mutedLight = Color(0xFFB7B7BE);
+  static const switchOffThumb = Color(0xFF7C7C84);
+  static const switchOffBorder = Color(0xFF55555C);
+  static const handle = Color(0xFF55545C);
+}
+
+/// Compact lime switch used on the home cards and in Settings.
+class KeyShiftToggle extends StatelessWidget {
+  final bool value;
+  final VoidCallback? onTap;
+  final double width;
+  final double height;
+
+  const KeyShiftToggle({
+    super.key,
+    required this.value,
+    this.onTap,
+    this.width = 56,
+    this.height = 32,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final thumb = height - 10;
+    return Semantics(
+      button: true,
+      toggled: value,
+      child: BouncingPressable(
+        scaleTarget: 0.92,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          width: width,
+          height: height,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: value ? KeyShiftColors.lime : Colors.transparent,
+            borderRadius: BorderRadius.circular(height / 2),
+            border: Border.all(
+              color: value ? KeyShiftColors.lime : KeyShiftColors.switchOffBorder,
+              width: 1.5,
+            ),
+          ),
+          child: AnimatedAlign(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+            child: Container(
+              width: thumb,
+              height: thumb,
+              decoration: BoxDecoration(
+                color: value ? KeyShiftColors.bg : KeyShiftColors.switchOffThumb,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Small outlined key pill, e.g. [Vol +] [Vol −] [Power].
+class KeyChip extends StatelessWidget {
+  final String label;
+
+  const KeyChip({super.key, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: KeyShiftColors.chipBorder),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
+          height: 1.1,
+          color: KeyShiftColors.offWhite,
+        ),
+      ),
+    );
+  }
 }
 
 class KeyShiftHome extends StatefulWidget {
@@ -68,6 +156,8 @@ class _KeyShiftHomeState extends State<KeyShiftHome> {
         _ => true,
       };
     }).toList();
+    final enabledCount = widget.shortcuts.where((s) => s.enabled).length;
+    final totalCount = widget.shortcuts.length;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light.copyWith(
@@ -82,16 +172,15 @@ class _KeyShiftHomeState extends State<KeyShiftHome> {
             children: [
               // ── Header ─────────────────────────────────────────────────
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 10, 10, 10),
+                padding: const EdgeInsets.fromLTRB(20, 8, 8, 4),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     const Text(
                       'KeyShift',
                       style: TextStyle(
                         fontSize: 36,
                         fontWeight: FontWeight.w800,
-                        letterSpacing: -1.0,
+                        letterSpacing: -1.2,
                         color: KeyShiftColors.white,
                       ),
                     ),
@@ -103,7 +192,7 @@ class _KeyShiftHomeState extends State<KeyShiftHome> {
                           borderRadius: BorderRadius.circular(14)),
                       padding: EdgeInsets.zero,
                       icon: const Icon(Icons.more_vert_rounded,
-                          color: KeyShiftColors.white, size: 22),
+                          color: KeyShiftColors.white, size: 26),
                       onSelected: (value) {
                         if (value == 'accessibility') {
                           widget.onOpenAccessibility();
@@ -134,83 +223,65 @@ class _KeyShiftHomeState extends State<KeyShiftHome> {
                 ),
               ),
 
-              // ── Status bar ─────────────────────────────────────────────
+              // ── Status card ────────────────────────────────────────────
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
                 child: Container(
-                  height: 62,
-                  padding: const EdgeInsets.fromLTRB(14, 0, 8, 0),
+                  height: 68,
+                  padding: const EdgeInsets.fromLTRB(20, 0, 14, 0),
                   decoration: BoxDecoration(
                     color: KeyShiftColors.surface,
-                    borderRadius: BorderRadius.circular(18),
+                    borderRadius: BorderRadius.circular(20),
                   ),
                   child: Row(
                     children: [
+                      Container(
+                        width: 9,
+                        height: 9,
+                        decoration: BoxDecoration(
+                          color: widget.paused
+                              ? KeyShiftColors.muted
+                              : KeyShiftColors.lime,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
                       Expanded(
-                        child: Row(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: const BoxDecoration(
-                                color: KeyShiftColors.lime,
-                                shape: BoxShape.circle,
+                            Text(
+                              widget.paused ? 'Paused' : 'Listening',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.2,
+                                color: KeyShiftColors.white,
                               ),
                             ),
-                            const SizedBox(width: 7),
-                            Expanded(
-                              child: Text(
-                                widget.paused
-                                    ? 'Paused — tap Resume'
-                                    : 'Listening for your sequences',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w500,
-                                  color: KeyShiftColors.white,
-                                ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '$enabledCount of $totalCount shortcuts on',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                color: KeyShiftColors.muted,
                               ),
                             ),
                           ],
                         ),
                       ),
                       const SizedBox(width: 10),
-                      BouncingPressable(
-                        scaleTarget: 0.95,
+                      KeyShiftToggle(
+                        value: !widget.paused,
                         onTap: () {
                           HapticFeedback.mediumImpact();
                           widget.onTogglePaused();
                         },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 9),
-                          decoration: BoxDecoration(
-                            color: KeyShiftColors.lime,
-                            borderRadius: BorderRadius.circular(21),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                widget.paused
-                                    ? Icons.play_arrow_rounded
-                                    : Icons.pause_rounded,
-                                size: 15,
-                                color: Colors.black,
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                widget.paused ? 'Resume' : 'Pause',
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.black,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
                       ),
                     ],
                   ),
@@ -219,21 +290,21 @@ class _KeyShiftHomeState extends State<KeyShiftHome> {
 
               // ── Filter chips ───────────────────────────────────────────
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+                child: Row(
                   children: [
                     _FilterChip(
                       label: 'All',
                       selected: _filter == 'all',
                       onTap: () => setState(() => _filter = 'all'),
                     ),
+                    const SizedBox(width: 10),
                     _FilterChip(
                       label: 'Power',
                       selected: _filter == 'power',
                       onTap: () => setState(() => _filter = 'power'),
                     ),
+                    const SizedBox(width: 10),
                     _FilterChip(
                       label: 'Volume',
                       selected: _filter == 'volume',
@@ -250,22 +321,23 @@ class _KeyShiftHomeState extends State<KeyShiftHome> {
                   physics: const BouncingScrollPhysics(),
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
                       decoration: BoxDecoration(
                         color: KeyShiftColors.surface,
-                        borderRadius: BorderRadius.circular(20),
+                        borderRadius: BorderRadius.circular(22),
                       ),
+                      clipBehavior: Clip.antiAlias,
                       child: Column(
                         children: [
                           if (filtered.isEmpty)
                             const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 40),
+                              padding: EdgeInsets.symmetric(
+                                  vertical: 40, horizontal: 24),
                               child: Center(
                                 child: Text(
-                                  'No shortcuts here yet.\nTap "+ Add" to record one.',
+                                  'No shortcuts here yet.\nTap "+ New shortcut" to add one.',
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
-                                      fontSize: 16,
+                                      fontSize: 15,
                                       height: 1.5,
                                       color: KeyShiftColors.muted),
                                 ),
@@ -283,13 +355,9 @@ class _KeyShiftHomeState extends State<KeyShiftHome> {
                                     onToggle: () => widget.onToggleShortcut(s),
                                   ),
                                   if (i < filtered.length - 1)
-                                    Padding(
-                                      padding: const EdgeInsets.only(left: 54),
-                                      child: Divider(
-                                        color: KeyShiftColors.divider,
-                                        height: 1,
-                                        thickness: 1,
-                                      ),
+                                    Container(
+                                      height: 1,
+                                      color: KeyShiftColors.divider,
                                     ),
                                 ],
                               );
@@ -326,40 +394,45 @@ class _KeyShiftHomeState extends State<KeyShiftHome> {
                 ),
               ),
 
-              // ── Add button ─────────────────────────────────────────────
+              // ── New shortcut button ────────────────────────────────────
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    BouncingPressable(
-                      scaleTarget: 0.95,
-                      onTap: () {
-                        HapticFeedback.mediumImpact();
-                        widget.onRecord();
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 20, vertical: 14),
-                        decoration: BoxDecoration(
-                          color: KeyShiftColors.orange,
-                          borderRadius: BorderRadius.circular(22),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.add_rounded,
-                                color: KeyShiftColors.white, size: 20),
-                            SizedBox(width: 4),
-                            Text(
-                              'Add',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w700,
-                                color: KeyShiftColors.white,
+                    Semantics(
+                      button: true,
+                      label: '+ New shortcut',
+                      child: BouncingPressable(
+                        scaleTarget: 0.95,
+                        onTap: () {
+                          HapticFeedback.mediumImpact();
+                          widget.onRecord();
+                        },
+                        child: Container(
+                          height: 52,
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          decoration: BoxDecoration(
+                            color: KeyShiftColors.lime,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.add_rounded,
+                                  color: KeyShiftColors.bg, size: 22),
+                              SizedBox(width: 4),
+                              Text(
+                                'New shortcut',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.2,
+                                  color: KeyShiftColors.bg,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -395,18 +468,23 @@ class _FilterChip extends StatelessWidget {
       },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: selected ? KeyShiftColors.lime : KeyShiftColors.surface,
-          borderRadius: BorderRadius.circular(21),
+          color: selected ? KeyShiftColors.olive : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          border: selected
+              ? null
+              : Border.all(color: KeyShiftColors.border),
         ),
         child: Text(
           label,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 15,
-            fontWeight: FontWeight.w700,
-            color: selected ? Colors.black : KeyShiftColors.white,
+            fontWeight: FontWeight.w600,
+            color: selected ? KeyShiftColors.lime : KeyShiftColors.mutedLight,
           ),
         ),
       ),
@@ -427,29 +505,22 @@ class _ShortcutRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final iconColor =
+        shortcut.enabled ? KeyShiftColors.lime : KeyShiftColors.muted;
     return BouncingPressable(
       scaleTarget: 0.99,
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 13),
+        padding: const EdgeInsets.fromLTRB(18, 14, 16, 14),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Container(
-              width: 40,
-              height: 40,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: KeyShiftColors.surfaceElevated,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(
-                shortcutIcon(shortcut.action),
-                color: KeyShiftColors.lime,
-                size: 18,
-              ),
+            Icon(
+              shortcutIcon(shortcut.action),
+              color: iconColor,
+              size: 27,
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -459,62 +530,74 @@ class _ShortcutRow extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 19,
+                      fontSize: 18,
                       fontWeight: FontWeight.w700,
                       letterSpacing: -0.3,
                       color: KeyShiftColors.white,
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    shortcut.sequenceLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      color: KeyShiftColors.muted,
-                    ),
-                  ),
+                  const SizedBox(height: 7),
+                  _SequenceLine(shortcut: shortcut),
                 ],
               ),
             ),
-            const SizedBox(width: 12),
-            BouncingPressable(
-              scaleTarget: 0.9,
+            const SizedBox(width: 10),
+            KeyShiftToggle(
+              value: shortcut.enabled,
               onTap: () {
                 HapticFeedback.mediumImpact();
                 onToggle();
               },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                width: 54,
-                height: 32,
-                padding: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  color: shortcut.enabled
-                      ? KeyShiftColors.lime
-                      : KeyShiftColors.surfaceElevated,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: AnimatedAlign(
-                  duration: const Duration(milliseconds: 180),
-                  alignment: shortcut.enabled
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
-                  child: Container(
-                    width: 26,
-                    height: 26,
-                    decoration: const BoxDecoration(
-                      color: Colors.black,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ),
-              ),
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// "Short [Vol +] + [Vol −]" style gesture line for a home row.
+class _SequenceLine extends StatelessWidget {
+  final Shortcut shortcut;
+
+  const _SequenceLine({required this.shortcut});
+
+  @override
+  Widget build(BuildContext context) {
+    final isSequence = shortcut.mode == kModeInSequence;
+    final isLong = shortcut.mode == kModeSingleLong ||
+        shortcut.mode == kModeLongTogether;
+    final prefix = isLong ? 'Long' : 'Short';
+    final sepLabel = isSequence ? 'then' : '+';
+
+    final children = <Widget>[
+      Text(
+        prefix,
+        style: const TextStyle(fontSize: 14, color: KeyShiftColors.muted),
+      ),
+    ];
+    if (shortcut.keys.isEmpty) {
+      children.add(const Text(
+        'No buttons',
+        style: TextStyle(fontSize: 14, color: KeyShiftColors.muted),
+      ));
+    } else {
+      for (var i = 0; i < shortcut.keys.length; i++) {
+        if (i > 0) {
+          children.add(Text(
+            sepLabel,
+            style: const TextStyle(fontSize: 13.5, color: KeyShiftColors.muted),
+          ));
+        }
+        children.add(KeyChip(label: keyChipLabel(shortcut.keys[i])));
+      }
+    }
+
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 7,
+      runSpacing: 5,
+      children: children,
     );
   }
 }

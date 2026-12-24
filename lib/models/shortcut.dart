@@ -41,6 +41,14 @@ String keyLabel(String key) => switch (key) {
       _ => key,
     };
 
+/// Compact label used on key chips in the v2 UI.
+String keyChipLabel(String key) => switch (key) {
+      kKeyPower => 'Power',
+      kKeyVolUp => 'Vol +',
+      kKeyVolDown => 'Vol −',
+      _ => key,
+    };
+
 class Shortcut {
   final String id;
   final String name;
@@ -119,12 +127,17 @@ class Shortcut {
     };
   }
 
-  /// Short description shown under the title on the home screen.
+  /// Title shown on the home screen card.
   String get actionSummary => switch (action) {
-        kActionLaunchApp => 'Opens ${packageName ?? 'app'}',
-        kActionOpenApp => 'Opens KeyShift',
-        kActionScreenshot => 'Takes a screenshot',
-        kActionCycleRinger => 'Cycles ring / vibrate / silent',
+        kActionLaunchApp => 'Open app',
+        kActionOpenApp => 'Open KeyShift',
+        kActionScreenshot => 'Take screenshot',
+        kActionCycleRinger => 'Cycle ringer modes',
+        'flashlight_toggle' ||
+        'flashlight_on' ||
+        'flashlight_off' ||
+        'flashlight_brightness' =>
+          'Flashlight',
         _ => findActionDef(action)?.label ?? action,
       };
 
