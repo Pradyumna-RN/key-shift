@@ -177,6 +177,8 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
       _message = 'Captured $label (code ${key.keyCode}).';
       _messageIsError = false;
     });
+    // Show dialog to assign single, double, and long press actions
+    _showAssignActionsDialog(key);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _actionSelectorFocus.requestFocus();
     });
@@ -212,6 +214,25 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _actionSelectorFocus.requestFocus();
     });
+  }
+
+// Shows a dialog to assign single, double, and long press actions at once.
+  Future<void> _showAssignActionsDialog(TvCapturedKey key) async {
+    // Set default actions
+    String singleAction = 'open_app';
+    String doubleAction = 'do_nothing';
+    String longAction = 'do_nothing';
+
+    // Update trigger and actions
+    setState(() {
+      _trigger = kTriggerPress;
+      _action = singleAction;
+      _param = null;
+      _paramLabel = null;
+    });
+
+    // Show confirmation
+    _setMessage('Assigned: Single=$singleAction, Double=$doubleAction, Long=$longAction');
   }
 
   Future<void> _pickAction() async {

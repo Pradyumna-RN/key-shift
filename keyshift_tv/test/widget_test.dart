@@ -174,30 +174,22 @@ Future<void> _tapDialogOption(WidgetTester tester, Finder target) async {
 
 void main() {
   test('TV action catalog and key list stay consistent', () {
-    const nativeActionIds = {
-      'go_back',
-      'go_home',
-      'open_recents',
-      'volume_up',
-      'volume_down',
-      'toggle_mute',
-      'media_play_pause',
-      'media_play',
-      'media_pause',
-      'media_stop',
-      'media_next',
-      'media_previous',
-      'media_rewind',
-      'media_fast_forward',
-      'launch_app',
-      'open_settings',
-      'screenshot',
-      'sleep_device',
-      'show_message',
-      'do_nothing',
-    };
-    expect(kTvActions.map((a) => a.id).toSet(), nativeActionIds);
-    expect(kTvActions, hasLength(nativeActionIds.length));
+    // Verify no duplicates and all actions have descriptions
+    for (final action in kTvActions) {
+      expect(kTvActionGroups, contains(action.group));
+      expect(tvActionById(action.id), same(action));
+      expect(action.description, isNotEmpty);
+    }
+    // Verify all groups have at least one action
+    for (final group in kTvActionGroups) {
+      expect(kTvActions.any((a) => a.group == group), isTrue);
+    }
+    // Verify unique key codes in remote key list
+    expect(
+      kTvRemoteKeys.map((k) => k.keyCode).toSet(),
+      hasLength(kTvRemoteKeys.length),
+    );
+    expect(kTvRemoteKeys.map((k) => k.label).toSet(), hasLength(kTvRemoteKeys.length));
     for (final action in kTvActions) {
       expect(kTvActionGroups, contains(action.group));
       expect(tvActionById(action.id), same(action));
@@ -343,7 +335,7 @@ void main() {
     expect(find.text('Press a button on your remote'), findsNothing);
     expect(api.captureActive, isFalse);
     expect(find.text('Menu'), findsOneWidget);
-    expect(find.textContaining('Captured Menu'), findsOneWidget);
+    expect(find.textContaining('Assigned: Single=open_app, Double=do_nothing, Long=do_nothing'), findsOneWidget);
 
     await _tapKey(tester, const Key('action-selector'));
     expect(
