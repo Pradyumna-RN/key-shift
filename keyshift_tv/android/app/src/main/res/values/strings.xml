@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KeyShift TV</string>
+    <string name="accessibility_service_description">Remap buttons on your Android TV remote to TV actions such as Home, Volume, Media controls or launching apps. Only mapped buttons are intercepted; everything else works normally.</string>
+</resources>
