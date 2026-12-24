@@ -7,29 +7,100 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 
 /**
- * Manifest-registered receiver for ACTION_SCREEN_OFF.
+ * Dynamically-registered receiver for ACTION_SCREEN_OFF and ACTION_SCREEN_ON.
  *
- * OriginOS never delivers KEYCODE_POWER to accessibility services, but a
- * short power press reliably turns the screen off. If the user was pressing
- * a volume key at that moment, treat it as "Volume + Power" and run the
- * matching together shortcut after waking the screen.
+ * OriginOS never delivers KEYCODE_POWER to accessibility services, so power
+ * chords are inferred from nearby volume key activity plus a screen change:
+ *
+ *  - SCREEN_OFF: the power press turned the screen off while a volume key was
+ *    held/recently pressed. Run the matching Vol + Power shortcut. Actions
+ *    that need a visible screen (screenshot, unlock prompts) wake the screen
+ *    first; screen-independent actions (flashlight, ringer, media, vibrate…)
+ *    run immediately and leave the display off.
+ *  - SCREEN_ON: the power press woke the screen while a volume key was still
+ *    held (or very recently pressed). Run the matching shortcut with a short
+ *    delay: almost immediate for non-UI actions, ~80ms for unlock prompts and
+ *    ~450ms for screenshots (display/lockscreen need to settle).
+ *
+ * Both the accessibility service (power menu window path) and this receiver
+ * claim the chord through [PowerButtonAccessibilityService.claimPowerChord]
+ * so a single physical gesture never runs twice.
  */
 class PowerScreenReceiver : BroadcastReceiver() {
     companion object {
         private const val TAG = "PowerScreenReceiver"
+        // While the screen is off, volume keys may only be delivered to the
+        // accessibility key filter as DOWN events; prefer keys still held.
+        private const val SCREEN_ON_HELD_VOLUME_MS = 400L
+        private const val SCREEN_OFF_RECENT_VOLUME_MS = 900L
+        private const val SCREEN_ON_UNLOCK_DELAY_MS = 80L
+        private const val SCREEN_ON_SCREENSHOT_DELAY_MS = 450L
+        private const val SCREEN_ON_OTHER_DELAY_MS = 40L
+        private const val SCREEN_OFF_WAKE_DELAY_MS = 450L
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_SCREEN_OFF) return
+        val action = intent.action
+        if (action != Intent.ACTION_SCREEN_OFF && action != Intent.ACTION_SCREEN_ON) return
         if (ShortcutStore.isPaused(context)) return
 
-        val volKeys = KeyActivityTracker.recentVolumeKeys(900L)
+        val screenWoke = action == Intent.ACTION_SCREEN_ON
+        val held = KeyActivityTracker.keysHeld().filter {
+            it == TriggerKeys.VOLUME_UP || it == TriggerKeys.VOLUME_DOWN
+        }.toSet()
+        val volKeys = if (screenWoke) {
+            held.ifEmpty { KeyActivityTracker.recentVolumeKeys(SCREEN_ON_HELD_VOLUME_MS) }
+        } else {
+            KeyActivityTracker.recentVolumeKeys(SCREEN_OFF_RECENT_VOLUME_MS)
+        }
+        Log.i(TAG, "$action held=$held volKeys=$volKeys")
         if (volKeys.isEmpty()) return
 
-        val shortcut = ShortcutStore.getShortcuts(context)
+        val shortcut = matchPowerChordShortcut(context, volKeys) ?: return
+        val now = SystemClock.uptimeMillis()
+        if (!PowerButtonAccessibilityService.claimPowerChord(now)) {
+            Log.i(TAG, "$action: chord already claimed, ignoring ${shortcut.name}")
+            return
+        }
+
+        Log.i(TAG, "Inferred POWER chord from $action: ${shortcut.name} ($volKeys)")
+        saveDebugEvent(
+            context,
+            "android.intent",
+            action,
+            "Inferred ${shortcut.name}"
+        )
+
+        val appContext = context.applicationContext
+        if (screenWoke) {
+            val delayMs = when {
+                ActionExecutor.needsUnlock(shortcut.action) -> SCREEN_ON_UNLOCK_DELAY_MS
+                shortcut.action == ShortcutActions.SCREENSHOT -> SCREEN_ON_SCREENSHOT_DELAY_MS
+                else -> SCREEN_ON_OTHER_DELAY_MS
+            }
+            Handler(Looper.getMainLooper()).postDelayed({
+                runShortcut(appContext, shortcut, "Power chord (screen woke)")
+            }, delayMs)
+        } else if (!ActionExecutor.needsVisibleScreen(shortcut.action)) {
+            // Screen-independent action: run now, do not wake the display.
+            runShortcut(appContext, shortcut, "Power chord (screen off)")
+        } else {
+            wakeScreen(appContext)
+            Handler(Looper.getMainLooper()).postDelayed({
+                runShortcut(appContext, shortcut, "Power chord (screen woken)")
+            }, SCREEN_OFF_WAKE_DELAY_MS)
+        }
+    }
+
+    private fun matchPowerChordShortcut(
+        context: Context,
+        volKeys: Set<String>,
+    ): ShortcutConfig? =
+        ShortcutStore.getShortcuts(context)
             .filter { it.enabled && it.keys.contains(TriggerKeys.POWER) }
             .filter {
                 it.mode == ShortcutModes.SHORT_TOGETHER ||
@@ -37,22 +108,20 @@ class PowerScreenReceiver : BroadcastReceiver() {
             }
             .filter { (it.keys.toSet() - TriggerKeys.POWER) == volKeys }
             .maxByOrNull { it.keys.size }
-            ?: return
 
-        Log.i(TAG, "Inferred POWER chord from screen-off: ${shortcut.name} ($volKeys)")
-        val prefs = context.getSharedPreferences(
+    private fun runShortcut(context: Context, shortcut: ShortcutConfig, source: String) {
+        if (ShortcutStore.isPaused(context)) return
+        ActionExecutor.executeRespectingLock(context, shortcut, source)
+    }
+
+    private fun saveDebugEvent(context: Context, pkg: String, cls: String, text: String) {
+        context.getSharedPreferences(
             PowerButtonAccessibilityService.DEBUG_PREFS, Context.MODE_PRIVATE
-        )
-        prefs.edit()
-            .putString("last_event_pkg", "android.intent")
-            .putString("last_event_class", "ACTION_SCREEN_OFF")
-            .putString("last_event_text", "Inferred ${shortcut.name}")
+        ).edit()
+            .putString("last_event_pkg", pkg)
+            .putString("last_event_class", cls)
+            .putString("last_event_text", text)
             .apply()
-
-        wakeScreen(context)
-        Handler(Looper.getMainLooper()).postDelayed({
-            ActionExecutor.execute(context, shortcut, "Power chord")
-        }, 450)
     }
 
     @Suppress("DEPRECATION")

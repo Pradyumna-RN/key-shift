@@ -50,7 +50,6 @@
             android:name=".AssistActivity"
             android:exported="true"
             android:theme="@style/AssistTheme"
-            android:noHistory="true"
             android:excludeFromRecents="true"
             android:showWhenLocked="true"
             android:turnScreenOn="true">
@@ -95,9 +94,9 @@
         </service>
 
         <!-- PowerScreenReceiver (VOLUME + POWER chords inferred from
-             ACTION_SCREEN_OFF) is registered dynamically by
-             PowerButtonAccessibilityService: manifest receivers don't
-             receive implicit ACTION_SCREEN_OFF on Android 8+. -->
+             ACTION_SCREEN_OFF / ACTION_SCREEN_ON) is registered dynamically
+             by PowerButtonAccessibilityService: manifest receivers don't
+             receive implicit screen broadcasts on Android 8+. -->
 
         <service
             android:name=".AssistantSessionService"

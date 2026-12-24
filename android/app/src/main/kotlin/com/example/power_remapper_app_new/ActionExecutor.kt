@@ -1,6 +1,7 @@
 package com.example.power_remapper_app_new
 
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
@@ -600,14 +601,78 @@ object ActionExecutor {
         return if (match != null) execute(context, match, source) else openThisApp(context)
     }
 
-    fun needsUnlock(action: String): Boolean = when (action) {
-        ShortcutActions.VIBRATE, ShortcutActions.CHANGE_RINGER,
-        ShortcutActions.CYCLE_RINGER, ShortcutActions.CYCLE_RINGER_NORMAL_VIBRATE,
-        ShortcutActions.MUTE_VOLUME, ShortcutActions.UNMUTE_VOLUME,
-        ShortcutActions.TOGGLE_MUTE, ShortcutActions.VOLUME_UP,
-        ShortcutActions.VOLUME_DOWN, ShortcutActions.FLASHLIGHT_TOGGLE,
-        ShortcutActions.FLASHLIGHT_ON, ShortcutActions.FLASHLIGHT_OFF -> false
-        else -> true
+    /**
+     * Actions that need an unlocked foreground UI (app launch, navigation,
+     * keyboard injection, calls…). Everything else — flashlight, ringer,
+     * vibrate, media controls, volume, screenshot, variables — runs directly
+     * even while the phone is locked / screen is off.
+     */
+    private val kUnlockActions = setOf(
+        ShortcutActions.OPEN_APP,
+        ShortcutActions.LAUNCH_APP,
+        ShortcutActions.LAUNCH_APP_SHORTCUT,
+        ShortcutActions.OPEN_URL,
+        ShortcutActions.SEND_INTENT,
+        ShortcutActions.LAUNCH_VOICE_ASSISTANT,
+        ShortcutActions.LAUNCH_DEVICE_ASSISTANT,
+        ShortcutActions.OPEN_CAMERA,
+        ShortcutActions.OPEN_SETTINGS,
+        ShortcutActions.EXPAND_NOTIFICATIONS,
+        ShortcutActions.TOGGLE_NOTIFICATIONS,
+        ShortcutActions.EXPAND_QUICK_SETTINGS,
+        ShortcutActions.TOGGLE_QUICK_SETTINGS,
+        ShortcutActions.GO_BACK,
+        ShortcutActions.GO_HOME,
+        ShortcutActions.OPEN_RECENTS,
+        ShortcutActions.GO_LAST_APP,
+        ShortcutActions.CIRCLE_TO_SEARCH,
+        ShortcutActions.CUT,
+        ShortcutActions.COPY,
+        ShortcutActions.PASTE,
+        ShortcutActions.MOVE_CURSOR,
+        ShortcutActions.SELECT_WORD,
+        ShortcutActions.SELECT_ALL,
+        ShortcutActions.TOGGLE_KEYBOARD,
+        ShortcutActions.SHOW_KEYBOARD,
+        ShortcutActions.HIDE_KEYBOARD,
+        ShortcutActions.KEYBOARD_ENTER,
+        ShortcutActions.SWITCH_KEYBOARD,
+        ShortcutActions.CYCLE_KEYBOARD_LANGUAGE,
+        ShortcutActions.CYCLE_KEYBOARDS,
+        ShortcutActions.START_CALL,
+        ShortcutActions.COMPOSE_SMS,
+    )
+
+    fun needsUnlock(action: String): Boolean = action in kUnlockActions
+
+    /** Actions that cannot run while the display is off (need the screen on). */
+    fun needsVisibleScreen(action: String): Boolean =
+        action == ShortcutActions.SCREENSHOT || needsUnlock(action)
+
+    /**
+     * Executes [shortcut], routing UI actions through [AssistActivity]
+     * (showWhenLocked) to request keyguard dismissal when the device is
+     * locked. Locked-friendly actions run immediately without unlocking.
+     */
+    fun executeRespectingLock(
+        context: Context,
+        shortcut: ShortcutConfig,
+        source: String,
+    ): String {
+        val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (keyguard?.isKeyguardLocked == true && needsUnlock(shortcut.action)) {
+            val intent = Intent(context, AssistActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                putExtra(AssistActivity.EXTRA_SHORTCUT_JSON, shortcut.toJson().toString())
+                putExtra(AssistActivity.EXTRA_SOURCE, source)
+            }
+            return if (launchIntent(context, intent)) {
+                "Locked — waiting for unlock"
+            } else {
+                "FAILED to open unlock prompt"
+            }
+        }
+        return execute(context, shortcut, source)
     }
 
     // ── Generic intent launch ───────────────────────────────────────────

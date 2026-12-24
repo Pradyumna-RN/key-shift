@@ -70,9 +70,33 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         // opens the Vivo power menu instead of turning the screen off. Watch
         // for that window, dismiss it and run the matching shortcut.
         private const val POWER_MENU_DEBOUNCE_MS = 1500L
-        private const val POWER_MENU_DISMISS_DELAY_MS = 220L
-        private const val POWER_MENU_ACTION_DELAY_MS = 420L
+        // Dismiss the Vivo power menu quickly, then run UI actions as soon as
+        // the menu's closing window event arrives (with a fallback timer).
+        private const val POWER_MENU_DISMISS_DELAY_MS = 60L
+        private const val POWER_MENU_ACTION_FALLBACK_MS = 280L
+        private const val POWER_MENU_MIN_DISMISS_MS = 40L
+        private const val POWER_CHORD_CLAIM_WINDOW_MS = 1600L
         private const val MAX_WINDOW_LOG = 6
+
+        @Volatile
+        private var lastPowerChordClaimMs = 0L
+
+        /**
+         * Shared debounce between the power-menu window path and the
+         * screen-on/off receiver path. Returns true only for the first caller
+         * within [windowMs], so one physical Vol+Power gesture runs once.
+         */
+        @Synchronized
+        fun claimPowerChord(
+            nowMs: Long = SystemClock.uptimeMillis(),
+            windowMs: Long = POWER_CHORD_CLAIM_WINDOW_MS,
+        ): Boolean {
+            if (lastPowerChordClaimMs != 0L && nowMs - lastPowerChordClaimMs < windowMs) {
+                return false
+            }
+            lastPowerChordClaimMs = nowMs
+            return true
+        }
     }
 
     private data class Tap(val key: String, val downMs: Long, val upMs: Long)
@@ -96,6 +120,10 @@ class PowerButtonAccessibilityService : AccessibilityService() {
     private var powerMenuBusyUntilMs = 0L
     private var powerMenuDismissRunnable: Runnable? = null
     private var powerMenuActionRunnable: Runnable? = null
+    private var powerMenuAwaitingDismiss = false
+    private var powerMenuDismissSentMs = 0L
+    private var pendingPowerShortcut: ShortcutConfig? = null
+    private var pendingPowerDetectedAt = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -103,7 +131,7 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         info.flags = info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
         info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
-        info.notificationTimeout = 50
+        info.notificationTimeout = 10
         serviceInfo = info
 
         ActionExecutor.accessibilityService = this
@@ -116,14 +144,17 @@ class PowerButtonAccessibilityService : AccessibilityService() {
     private fun registerScreenOffReceiver() {
         if (screenOffReceiverRegistered) return
         try {
-            val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(screenOffReceiver, filter, Context.RECEIVER_EXPORTED)
             } else {
                 registerReceiver(screenOffReceiver, filter)
             }
             screenOffReceiverRegistered = true
-            Log.i(TAG, "Screen-off receiver registered (power chord inference)")
+            Log.i(TAG, "Screen on/off receiver registered (power chord inference)")
         } catch (e: Exception) {
             Log.w(TAG, "Failed to register screen-off receiver: ${e.message}")
         }
@@ -539,7 +570,7 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         cancelSequenceWait()
         taps.clear()
         acquiredWakeLock()
-        ActionExecutor.execute(this, shortcut, "button combo")
+        ActionExecutor.executeRespectingLock(this, shortcut, "button combo")
         // Reset gesture state immediately so the next press starts clean.
         fired = false
         downTimes.clear()
@@ -578,6 +609,8 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         clearLongTimers()
         cancelSequenceWait()
         cancelPowerMenuCallbacks()
+        powerMenuAwaitingDismiss = false
+        pendingPowerShortcut = null
     }
 
     private fun cancelPowerMenuCallbacks() {
@@ -612,7 +645,22 @@ class PowerButtonAccessibilityService : AccessibilityService() {
             .replace('\n', ' ')
             .take(160)
         recordWindowEvent(pkg, cls, text)
-        if (isVivoPowerMenu(pkg, cls, text)) handlePowerMenuWindow()
+        if (isVivoPowerMenu(pkg, cls, text)) {
+            handlePowerMenuWindow()
+            return
+        }
+        if (powerMenuAwaitingDismiss) {
+            // The power menu is closing and another window has appeared:
+            // run the pending shortcut now (after a tiny settle window)
+            // instead of waiting for the fallback timer.
+            val now = SystemClock.uptimeMillis()
+            val sinceDismiss = now - powerMenuDismissSentMs
+            if (sinceDismiss >= POWER_MENU_MIN_DISMISS_MS) {
+                completePendingPowerAction("window")
+            } else {
+                schedulePendingPowerCompletion(POWER_MENU_MIN_DISMISS_MS - sinceDismiss, "window")
+            }
+        }
     }
 
     private fun isVivoPowerMenu(pkg: String, cls: String, text: String): Boolean {
@@ -629,44 +677,89 @@ class PowerButtonAccessibilityService : AccessibilityService() {
     private fun handlePowerMenuWindow() {
         val now = SystemClock.uptimeMillis()
         if (now < powerMenuBusyUntilMs) return
-        if (isRecording() || ShortcutStore.isPaused(this) || !isInteractive()) return
+        // Works on the lock screen too: executeRespectingLock decides whether
+        // the action can run directly or needs an unlock prompt.
+        if (isRecording() || ShortcutStore.isPaused(this)) return
         reloadShortcuts()
         val shortcut = shortcuts.firstOrNull { s ->
             s.enabled &&
                 s.mode == ShortcutModes.SHORT_TOGETHER &&
                 s.keys.toSet() == setOf(TriggerKeys.POWER, TriggerKeys.VOLUME_UP)
         } ?: return
+        // If the screen-on/off receiver already claimed this gesture, still
+        // dismiss the menu but do not run the shortcut a second time.
+        val claimed = claimPowerChord(now, POWER_CHORD_CLAIM_WINDOW_MS)
+        if (!claimed) Log.i(TAG, "Power menu chord already handled by another path")
 
         powerMenuBusyUntilMs = now + POWER_MENU_DEBOUNCE_MS
         cancelPowerMenuCallbacks()
+        pendingPowerShortcut = if (claimed) shortcut else null
+        pendingPowerDetectedAt = now
+        powerMenuAwaitingDismiss = false
         saveDebugEvent(
             "power-menu",
             "VivoGlobalActions",
-            "Dismissing menu for ${shortcut.name}",
+            if (claimed) "Dismissing menu for ${shortcut.name}"
+            else "Dismissing menu (chord already handled)",
             force = true
         )
 
+        // Flashlight, ringer, vibrate, media, volume… need no visible screen:
+        // start them right now while the menu is being dismissed in parallel.
+        if (claimed && !ActionExecutor.needsVisibleScreen(shortcut.action)) {
+            completePendingPowerAction("parallel")
+        }
+
         val dismiss = Runnable {
             powerMenuDismissRunnable = null
-            if (isRecording() || ShortcutStore.isPaused(this)) return@Runnable
-            performGlobalAction(GLOBAL_ACTION_BACK)
-            val runAction = Runnable {
-                powerMenuActionRunnable = null
-                if (ShortcutStore.isPaused(this)) return@Runnable
-                acquiredWakeLock()
-                ActionExecutor.execute(this, shortcut, "power menu chord")
-                saveDebugEvent(
-                    "Combo",
-                    shortcut.name,
-                    "${shortcut.mode} [${shortcut.keys.joinToString("+")}] via power menu",
-                    force = true
-                )
+            if (ShortcutStore.isPaused(this)) {
+                pendingPowerShortcut = null
+                return@Runnable
             }
-            powerMenuActionRunnable = runAction
-            handler.postDelayed(runAction, POWER_MENU_ACTION_DELAY_MS)
+            acquiredWakeLock()
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            powerMenuDismissSentMs = SystemClock.uptimeMillis()
+            if (pendingPowerShortcut != null) {
+                powerMenuAwaitingDismiss = true
+                schedulePendingPowerCompletion(POWER_MENU_ACTION_FALLBACK_MS, "fallback")
+            }
         }
         powerMenuDismissRunnable = dismiss
         handler.postDelayed(dismiss, POWER_MENU_DISMISS_DELAY_MS)
+    }
+
+    /** Schedules completion of the pending power-menu shortcut, replacing any prior timer. */
+    private fun schedulePendingPowerCompletion(delayMs: Long, reason: String) {
+        powerMenuActionRunnable?.let { handler.removeCallbacks(it) }
+        val runnable = Runnable {
+            powerMenuActionRunnable = null
+            if (!powerMenuAwaitingDismiss) return@Runnable
+            completePendingPowerAction(reason)
+        }
+        powerMenuActionRunnable = runnable
+        handler.postDelayed(runnable, delayMs.coerceAtLeast(0L))
+    }
+
+    /** Runs (at most once) the shortcut captured when the power menu appeared. */
+    private fun completePendingPowerAction(how: String) {
+        val shortcut = pendingPowerShortcut
+        pendingPowerShortcut = null
+        powerMenuAwaitingDismiss = false
+        powerMenuActionRunnable?.let { handler.removeCallbacks(it) }
+        powerMenuActionRunnable = null
+        if (shortcut == null) return
+        if (ShortcutStore.isPaused(this)) return
+        val now = SystemClock.uptimeMillis()
+        val elapsed = (now - pendingPowerDetectedAt).coerceAtLeast(0L)
+        acquiredWakeLock()
+        val result = ActionExecutor.executeRespectingLock(this, shortcut, "power menu chord")
+        Log.i(TAG, "Power menu chord ${shortcut.name} after +${elapsed}ms ($how) -> $result")
+        saveDebugEvent(
+            "Combo",
+            shortcut.name,
+            "${shortcut.mode} [${shortcut.keys.joinToString("+")}] via power menu (+${elapsed}ms)",
+            force = true
+        )
     }
 
     private fun recordWindowEvent(pkg: String, cls: String, text: String) {
