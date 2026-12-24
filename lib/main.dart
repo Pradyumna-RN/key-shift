@@ -70,6 +70,8 @@ class PlatformService {
   static const MethodChannel _channel =
       MethodChannel('com.example.powerremapper/accessibility');
 
+  static Map<String, bool>? _lastPerms;
+
   static void init() {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onHardwareKeyEvent') {
@@ -164,11 +166,27 @@ class PlatformService {
     try {
       final res =
           await _channel.invokeMapMethod<String, bool>('checkAllPermissions');
-      if (res != null) return res;
+      if (res != null) {
+        _lastPerms = res;
+        return res;
+      }
     } catch (e) {
       debugPrint('checkAllPermissions error: $e');
     }
-    return {'accessibility': false};
+    // Keep the last known good state so a transient channel failure
+    // doesn't flip the UI to "accessibility off".
+    return _lastPerms ?? {'accessibility': false};
+  }
+
+  static Future<List<String>> getInputDevices() async {
+    try {
+      final res =
+          await _channel.invokeMethod<List<String>>('getInputDevices');
+      return res ?? const [];
+    } catch (e) {
+      debugPrint('getInputDevices error: $e');
+      return const [];
+    }
   }
 
   static Future<Map<String, dynamic>> getDebugStatus() async {
@@ -370,6 +388,7 @@ class _KeyShiftHomeScreenState extends State<KeyShiftHomeScreen>
         builder: (_) => ShortcutEditor(
           existing: existing,
           onLoadApps: _loadApps,
+          onLoadInputDevices: PlatformService.getInputDevices,
           onSave: (s) async => _update(await PlatformService.saveShortcut(s)),
           onDelete: existing == null
               ? null

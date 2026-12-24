@@ -7,13 +7,13 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import android.hardware.input.InputManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
-import android.text.TextUtils
 import android.util.Base64
 import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
@@ -194,6 +194,9 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                     }
+                    "getInputDevices" -> {
+                        result.success(getInputDevices())
+                    }
                     else -> result.notImplemented()
                 }
             } catch (e: Exception) {
@@ -249,26 +252,37 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun isAccessibilityServiceEnabled(): Boolean {
-        val expectedComponentName = ComponentName(this, PowerButtonAccessibilityService::class.java)
+        val expected = ComponentName(this, PowerButtonAccessibilityService::class.java)
+        val expectedFlat = expected.flattenToString()
         val enabledServices = Settings.Secure.getString(
             contentResolver,
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ) ?: return false
+        // The setting stores colon-separated component names, but be
+        // liberal about the separator so OEM quirks don't break the check.
+        return enabledServices.contains(expectedFlat) ||
+            (enabledServices.contains(packageName) &&
+                enabledServices.contains(PowerButtonAccessibilityService::class.java.name))
+    }
 
-        val colonSplitter = TextUtils.SimpleStringSplitter(':')
-        colonSplitter.setString(enabledServices)
-        while (colonSplitter.hasNext()) {
-            val componentNameString = colonSplitter.next()
-            val enabledComponent = ComponentName.unflattenFromString(componentNameString)
-            if (enabledComponent != null && enabledComponent == expectedComponentName) {
-                return true
+    /** Names of currently connected input devices (Bluetooth keyboards, gamepads, mice…). */
+    private fun getInputDevices(): List<String> {
+        return try {
+            val inputManager = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputManager
+            if (inputManager == null) return emptyList()
+            val devices = mutableListOf<String>()
+            val ids = inputManager.inputDeviceIds
+            for (id in ids) {
+                val device = inputManager.getInputDevice(id)
+                device?.name?.let { name ->
+                    if (name.isNotBlank()) devices.add(name)
+                }
             }
-            if (componentNameString.contains(packageName) &&
-                componentNameString.contains("PowerButtonAccessibilityService")) {
-                return true
-            }
+            devices
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to list input devices", e)
+            emptyList()
         }
-        return false
     }
 
     private fun openAccessibilitySettings() {

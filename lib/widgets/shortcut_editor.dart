@@ -15,6 +15,7 @@ class ShortcutEditor extends StatefulWidget {
   final VoidCallback? onDelete;
   final ValueChanged<Shortcut>? onTest;
   final Future<List<InstalledAppItem>> Function() onLoadApps;
+  final Future<List<String>> Function()? onLoadInputDevices;
 
   const ShortcutEditor({
     super.key,
@@ -23,6 +24,7 @@ class ShortcutEditor extends StatefulWidget {
     this.onDelete,
     this.onTest,
     required this.onLoadApps,
+    this.onLoadInputDevices,
   });
 
   @override
@@ -43,6 +45,7 @@ class _ShortcutEditorState extends State<ShortcutEditor> {
   late String _action;
   late String? _packageName;
   late String? _appName;
+  List<String> _inputDevices = const [];
   final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _paramCtrl = TextEditingController();
 
@@ -62,6 +65,11 @@ class _ShortcutEditorState extends State<ShortcutEditor> {
     _packageName = widget.existing?.packageName;
     _nameCtrl.text = widget.existing?.name ?? '';
     _paramCtrl.text = widget.existing?.param ?? '';
+    if (widget.onLoadInputDevices != null) {
+      widget.onLoadInputDevices!().then((devices) {
+        if (mounted) setState(() => _inputDevices = devices);
+      });
+    }
     PlatformServiceBridge.onHardwareKeyEvent = _onHardwareKeyEvent;
     _channel.invokeMethod('setHardwareRecording', {'enabled': true});
   }
@@ -422,6 +430,35 @@ class _ShortcutEditorState extends State<ShortcutEditor> {
                           ),
                         ),
                       ],
+                    ),
+                    // Buttons from connected input devices (gamepads,
+                    // keyboards, mice, remotes). Tap to toggle them
+                    // like the built-in keys.
+                    if (_inputDevices.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        'Connected devices: ${_inputDevices.join(', ')}',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: KeyShiftColors.muted,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: kAllKeys
+                          .where((k) =>
+                              k != kKeyVolUp &&
+                              k != kKeyVolDown &&
+                              k != kKeyPower)
+                          .map((k) => _KeyButton(
+                                label: keyLabel(k),
+                                selected: _keys.contains(k),
+                                onTap: () => _recordKey(k),
+                              ))
+                          .toList(),
                     ),
                     const SizedBox(height: 16),
 

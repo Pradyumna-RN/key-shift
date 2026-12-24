@@ -526,7 +526,9 @@ class _ShortcutRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    shortcut.actionSummary,
+                    shortcut.name.isNotEmpty
+                        ? shortcut.name
+                        : shortcut.actionSummary,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(

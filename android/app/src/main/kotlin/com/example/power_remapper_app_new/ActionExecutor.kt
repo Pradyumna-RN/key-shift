@@ -205,6 +205,9 @@ object ActionExecutor {
             ShortcutActions.DECREASE_STREAM -> adjustVolume(context, AudioManager.ADJUST_LOWER, 0, "Stream decreased")
             ShortcutActions.CYCLE_RINGER -> cycleRinger(context, 3)
             ShortcutActions.CYCLE_RINGER_NORMAL_VIBRATE -> cycleRinger(context, 2)
+            ShortcutActions.RINGER_VIBRATE -> setRingerMode(context, AudioManager.RINGER_MODE_VIBRATE, "Vibrate")
+            ShortcutActions.RINGER_RING -> setRingerMode(context, AudioManager.RINGER_MODE_NORMAL, "Ring")
+            ShortcutActions.RINGER_SILENT -> setRingerMode(context, AudioManager.RINGER_MODE_SILENT, "Silent")
             ShortcutActions.CHANGE_RINGER -> {
                 val mode = when (p?.lowercase()?.trim()) {
                     "vibrate" -> AudioManager.RINGER_MODE_VIBRATE to "Vibrate"
@@ -406,8 +409,12 @@ object ActionExecutor {
     private fun cycleRinger(context: Context, count: Int): String {
         val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             ?: return "Audio service unavailable"
-        val modes = intArrayOf(AudioManager.RINGER_MODE_NORMAL, AudioManager.RINGER_MODE_VIBRATE)
-            .let { if (count == 3) it + AudioManager.RINGER_MODE_SILENT else it }
+        // Ordered cycle: Ring -> Vibrate -> Silent (only the first [count] modes).
+        val modes = intArrayOf(
+            AudioManager.RINGER_MODE_NORMAL,
+            AudioManager.RINGER_MODE_VIBRATE,
+            AudioManager.RINGER_MODE_SILENT,
+        ).take(count)
         val current = audio.ringerMode
         val idx = modes.indexOf(current)
         val next = modes[(idx + 1) % modes.size]

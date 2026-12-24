@@ -32,12 +32,79 @@ const String kKeyPower = 'POWER';
 const String kKeyVolUp = 'VOLUME_UP';
 const String kKeyVolDown = 'VOLUME_DOWN';
 
-const List<String> kAllKeys = [kKeyVolUp, kKeyVolDown, kKeyPower];
+// Buttons available on connected input devices (gamepads, keyboards,
+// mice, TV remotes). They surface as key events with these keycodes.
+const String kKeyButtonA = 'BUTTON_A';
+const String kKeyButtonB = 'BUTTON_B';
+const String kKeyButtonX = 'BUTTON_X';
+const String kKeyButtonY = 'BUTTON_Y';
+const String kKeyDpadUp = 'DPAD_UP';
+const String kKeyDpadDown = 'DPAD_DOWN';
+const String kKeyDpadLeft = 'DPAD_LEFT';
+const String kKeyDpadRight = 'DPAD_RIGHT';
+const String kKeyBack = 'BACK';
+const String kKeyHome = 'HOME';
+const String kKeyMenu = 'MENU';
+const String kKeySearch = 'SEARCH';
+const String kKeyMediaPlay = 'MEDIA_PLAY';
+const String kKeyMediaPlayPause = 'MEDIA_PLAY_PAUSE';
+const String kKeyMediaPause = 'MEDIA_PAUSE';
+const String kKeyMediaStop = 'MEDIA_STOP';
+const String kKeyMediaNext = 'MEDIA_NEXT';
+const String kKeyMediaPrevious = 'MEDIA_PREVIOUS';
+const String kKeyMediaFastForward = 'MEDIA_FAST_FORWARD';
+const String kKeyMediaRewind = 'MEDIA_REWIND';
+
+const List<String> kAllKeys = [
+  kKeyVolUp,
+  kKeyVolDown,
+  kKeyPower,
+  kKeyButtonA,
+  kKeyButtonB,
+  kKeyButtonX,
+  kKeyButtonY,
+  kKeyDpadUp,
+  kKeyDpadDown,
+  kKeyDpadLeft,
+  kKeyDpadRight,
+  kKeyBack,
+  kKeyHome,
+  kKeyMenu,
+  kKeySearch,
+  kKeyMediaPlay,
+  kKeyMediaPlayPause,
+  kKeyMediaPause,
+  kKeyMediaStop,
+  kKeyMediaNext,
+  kKeyMediaPrevious,
+  kKeyMediaFastForward,
+  kKeyMediaRewind,
+];
 
 String keyLabel(String key) => switch (key) {
       kKeyPower => 'Power',
       kKeyVolUp => 'Vol Up',
       kKeyVolDown => 'Vol Down',
+      kKeyButtonA => 'Btn A',
+      kKeyButtonB => 'Btn B',
+      kKeyButtonX => 'Btn X',
+      kKeyButtonY => 'Btn Y',
+      kKeyDpadUp => 'D-pad Up',
+      kKeyDpadDown => 'D-pad Down',
+      kKeyDpadLeft => 'D-pad Left',
+      kKeyDpadRight => 'D-pad Right',
+      kKeyBack => 'Back',
+      kKeyHome => 'Home',
+      kKeyMenu => 'Menu',
+      kKeySearch => 'Search',
+      kKeyMediaPlay => 'Media Play',
+      kKeyMediaPlayPause => 'Media Play/Pause',
+      kKeyMediaPause => 'Media Pause',
+      kKeyMediaStop => 'Media Stop',
+      kKeyMediaNext => 'Media Next',
+      kKeyMediaPrevious => 'Media Previous',
+      kKeyMediaFastForward => 'Media Fast Forward',
+      kKeyMediaRewind => 'Media Rewind',
       _ => key,
     };
 
@@ -46,7 +113,7 @@ String keyChipLabel(String key) => switch (key) {
       kKeyPower => 'Power',
       kKeyVolUp => 'Vol +',
       kKeyVolDown => 'Vol −',
-      _ => key,
+      _ => keyLabel(key),
     };
 
 class Shortcut {
@@ -133,6 +200,9 @@ class Shortcut {
         kActionOpenApp => 'Open KeyShift',
         kActionScreenshot => 'Take screenshot',
         kActionCycleRinger => 'Cycle ringer modes',
+        kActionVibrate => 'Vibrate',
+        kActionRing => 'Ring',
+        kActionSilent => 'Silent',
         'flashlight_toggle' ||
         'flashlight_on' ||
         'flashlight_off' ||

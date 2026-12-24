@@ -79,6 +79,9 @@ const List<ActionDef> kActionCatalog = [
   ActionDef('change_ringer', 'Change ringer mode', kGroupVolume,
       paramHint: 'ring / vibrate / silent'),
   ActionDef('cycle_ringer_normal_vibrate', 'Cycle ringer modes (Normal, Vibrate)', kGroupVolume),
+  ActionDef('ringer_vibrate', 'Vibrate', kGroupVolume),
+  ActionDef('ringer_ring', 'Ring', kGroupVolume),
+  ActionDef('ringer_silent', 'Silent', kGroupVolume),
   ActionDef('unmute_volume', 'Unmute volume', kGroupVolume),
   ActionDef('mute_volume', 'Mute volume', kGroupVolume),
   ActionDef('toggle_mute', 'Toggle mute', kGroupVolume),
@@ -189,8 +192,11 @@ IconData actionIconFor(String id) => switch (id) {
       'show_volume_dialog' => Icons.volume_up_outlined,
       'cycle_ringer' ||
       'cycle_ringer_normal_vibrate' ||
-      'change_ringer' =>
+      'change_ringer' ||
+      'ringer_ring' =>
         Icons.music_note_rounded,
+      'ringer_vibrate' => Icons.vibration_rounded,
+      'ringer_silent' => Icons.volume_off_rounded,
       'unmute_volume' || 'mute_volume' || 'toggle_mute' => Icons.volume_off_rounded,
       'mute_mic' || 'unmute_mic' || 'toggle_mute_mic' => Icons.mic_off_outlined,
       'screenshot' => Icons.crop_free_rounded,
