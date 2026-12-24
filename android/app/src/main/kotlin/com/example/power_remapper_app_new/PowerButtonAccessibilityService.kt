@@ -1,0 +1,705 @@
+package com.example.power_remapper_app_new
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Log
+import android.view.KeyEvent
+import android.view.accessibility.AccessibilityEvent
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Multi-shortcut hardware gesture matcher.
+ *
+ * Modes (matching the Record screen):
+ *  - SINGLE_PRESS     one key tapped briefly
+ *  - SINGLE_LONG      one key held >= [LONG_PRESS_MS]
+ *  - SHORT_TOGETHER   2+ keys pressed together briefly
+ *  - LONG_TOGETHER    2+ keys held together >= [LONG_PRESS_MS]
+ *  - IN_SEQUENCE      keys tapped one after another in order
+ *
+ * Key handling rules:
+ *  - POWER is consumed when any shortcut uses it (so the system power menu /
+ *    lock doesn't race the matcher). A short unmatched POWER tap locks the
+ *    screen via GLOBAL_ACTION_LOCK_SCREEN, preserving normal behaviour.
+ *    If the OEM never delivers POWER to accessibility services, the system
+ *    long-press → Assistant → [AssistantSession] path still runs the
+ *    "Long Power" shortcut.
+ *  - The first press of a volume key always passes through so normal volume
+ *    up/down and auto-repeat keep working; only chord partners are consumed.
+ *  - Every consumed DOWN is paired with a consumed UP. A short post-fire
+ *    suppression window swallows trailing repeats/UPs so the app opened by
+ *    the shortcut never receives phantom presses.
+ */
+class PowerButtonAccessibilityService : AccessibilityService() {
+    companion object {
+        const val TAG = "PowerButtonAccessibilityService"
+        const val DEBUG_PREFS = "power_remapper_debug"
+
+        private const val LONG_PRESS_MS = 500L
+        // Release-time fallback: a press held at least this long still counts
+        // as "long" even if released a few ms before the hold timer fired.
+        private const val LONG_RELEASE_MIN_MS = 400L
+        private const val SHORT_MAX_MS = 480L
+        private const val TOGETHER_DOWN_GAP_MS = 800L
+        private const val TOGETHER_TOTAL_MS = 1600L
+        private const val SEQUENCE_GAP_MS = 2000L
+        private const val SEQUENCE_OVERLAP_MS = 150L
+        // How long to keep the tap buffer valid for an in-progress sequence.
+        private const val SEQUENCE_WAIT_MS = 2000L
+        // Disambiguation: when a tap could be a single press or the start of a
+        // longer shortcut, wait this long for the next key before firing single.
+        private const val DISAMBIGUATION_MS = 500L
+        private const val POST_FIRE_SUPPRESS_MS = 550L
+        private const val COOLDOWN_MS = 400L
+        // A "sloppy chord" (second key pressed right after the first was
+        // released) is still treated as together up to this gap.
+        private const val TOGETHER_SLOP_MS = 350L
+        private const val WAKELOCK_MS = 2000L
+        // OriginOS never delivers POWER to accessibility, and Vol Up + Power
+        // opens the Vivo power menu instead of turning the screen off. Watch
+        // for that window, dismiss it and run the matching shortcut.
+        private const val POWER_MENU_DEBOUNCE_MS = 1500L
+        private const val POWER_MENU_DISMISS_DELAY_MS = 220L
+        private const val POWER_MENU_ACTION_DELAY_MS = 420L
+        private const val MAX_WINDOW_LOG = 6
+    }
+
+    private data class Tap(val key: String, val downMs: Long, val upMs: Long)
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val downTimes = LinkedHashMap<String, Long>()
+    private val consumedKeys = mutableSetOf<String>()
+    private val taps = mutableListOf<Tap>()
+    private val longTimers = mutableMapOf<String, Runnable>()
+    private var sequenceWait: Runnable? = null
+    private var shortcuts: List<ShortcutConfig> = emptyList()
+    private var allShortcutKeys: Set<String> = emptySet()
+    private var fired = false
+    private var cooldownUntilMs = 0L
+    private var suppressUntilMs = 0L
+    private val suppressedKeys = mutableSetOf<String>()
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var lastDebugSignature: String? = null
+    private val screenOffReceiver = PowerScreenReceiver()
+    private var screenOffReceiverRegistered = false
+    private var powerMenuBusyUntilMs = 0L
+    private var powerMenuDismissRunnable: Runnable? = null
+    private var powerMenuActionRunnable: Runnable? = null
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        val info = serviceInfo ?: AccessibilityServiceInfo()
+        info.flags = info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+        info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
+        info.notificationTimeout = 50
+        serviceInfo = info
+
+        ActionExecutor.accessibilityService = this
+        registerScreenOffReceiver()
+        reloadShortcuts()
+        Log.i(TAG, "Service connected; ${shortcuts.size} shortcuts loaded")
+        saveDebugEvent("Service Connected", "Connected", "Listening for button sequences")
+    }
+
+    private fun registerScreenOffReceiver() {
+        if (screenOffReceiverRegistered) return
+        try {
+            val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenOffReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(screenOffReceiver, filter)
+            }
+            screenOffReceiverRegistered = true
+            Log.i(TAG, "Screen-off receiver registered (power chord inference)")
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to register screen-off receiver: ${e.message}")
+        }
+    }
+
+    override fun onDestroy() {
+        clearAllTimers()
+        if (screenOffReceiverRegistered) {
+            runCatching { unregisterReceiver(screenOffReceiver) }
+            screenOffReceiverRegistered = false
+        }
+        if (ActionExecutor.accessibilityService === this) {
+            ActionExecutor.accessibilityService = null
+        }
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        super.onDestroy()
+    }
+
+    // ── Configuration ──────────────────────────────────────────────────────
+
+    private fun reloadShortcuts() {
+        shortcuts = ShortcutStore.getShortcuts(this).filter { it.enabled }
+        allShortcutKeys = shortcuts.flatMap { it.keys }.toSet()
+    }
+
+    private fun isRecording(): Boolean =
+        getSharedPreferences(ShortcutStore.PREFS, Context.MODE_PRIVATE)
+            .getBoolean("hardware_recording", false)
+
+    private fun isInteractive(): Boolean =
+        (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
+
+    private fun usesPower(): Boolean =
+        shortcuts.any { it.keys.contains(TriggerKeys.POWER) }
+
+    // ── Event entry point ──────────────────────────────────────────────────
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        val key = TriggerKeys.fromKeyCode(event.keyCode) ?: return super.onKeyEvent(event)
+        val isDown = event.action == KeyEvent.ACTION_DOWN
+        val isUp = event.action == KeyEvent.ACTION_UP
+        if (!isDown && !isUp) return super.onKeyEvent(event)
+
+        emitHardwareEvent(key, if (isDown) "down" else "up")
+        if (isDown) KeyActivityTracker.onDown(key) else KeyActivityTracker.onUp(key)
+
+        if (isRecording() || ShortcutStore.isPaused(this)) return false
+
+        val now = SystemClock.uptimeMillis()
+        if (isDown && downTimes.isEmpty()) reloadShortcuts()
+        if (key !in allShortcutKeys) return false
+
+        return if (isDown) onKeyDown(key, event.repeatCount, now)
+        else onKeyUp(key, now)
+    }
+
+    private fun emitHardwareEvent(key: String, action: String) {
+        if (!isRecording()) return
+        HardwareKeyBus.emit(
+            JSONObject().apply {
+                put("action", action)
+                put("key", key)
+                put("timeMs", SystemClock.uptimeMillis())
+            }.toString()
+        )
+    }
+
+    // ── Key DOWN ──────────────────────────────────────────────────────────
+
+    private fun onKeyDown(key: String, repeatCount: Int, now: Long): Boolean {
+        Log.i(TAG, "DOWN key=$key repeat=$repeatCount down=${downTimes.keys} taps=${taps.map { it.key }} fired=$fired suppressed=$suppressedKeys suppressUntil=${suppressUntilMs>now}")
+        // Screen off: never interfere, the system must handle wake-up.
+        if (!isInteractive()) return false
+
+        // Post-fire suppression: swallow ONLY the trailing events of keys
+        // that were held when the shortcut fired, so the target app doesn't
+        // receive phantom presses. A brand-new press starts a fresh gesture
+        // (the old suppression must not eat it).
+        if (now < suppressUntilMs && key in suppressedKeys) {
+            if (repeatCount == 0 && key !in downTimes) {
+                // Genuine new press: drop suppression for this key and start fresh.
+                suppressedKeys.remove(key)
+                if (suppressedKeys.isEmpty()) suppressUntilMs = 0L
+                if (fired) finishGesture()
+                // fall through to normal handling below
+            } else {
+                Log.i(TAG, "DOWN key=$key swallowed by post-fire suppression repeat=$repeatCount")
+                if (repeatCount == 0) {
+                    downTimes[key] = now
+                    consumedKeys.add(key)
+                }
+                return true
+            }
+        }
+
+        if (repeatCount > 0) {
+            // Auto-repeat: suppress only while a chord/hold is in progress,
+            // so normal volume repeat still works.
+            return consumedKeys.contains(key) || downTimes.size > 1
+        }
+
+        if (now < cooldownUntilMs) return false
+
+        if (downTimes.isEmpty()) {
+            if (sequenceWait != null) {
+                // A tap arrived while a multi-key shortcut was waiting:
+                // keep the earlier taps, this may be the next step.
+                cancelSequenceWait()
+            } else if (!shouldPreserveBuffer(now)) {
+                taps.clear()
+                consumedKeys.clear()
+            }
+        }
+
+        downTimes[key] = now
+
+        val consume = when {
+            downTimes.size > 1 -> true // chord partner key
+            key == TriggerKeys.POWER -> usesPower()
+            else -> false // normal volume press passes through
+        }
+        if (consume) consumedKeys.add(key)
+
+        saveDebugEvent(
+            "android.hardware",
+            key,
+            "DOWN held=[${downTimes.keys.joinToString("+")}] consumed=$consume",
+            force = true
+        )
+
+        // A chord takes precedence over a single-key long press.
+        if (downTimes.size > 1) cancelSingleLongTimers()
+        armLongPressTimers(now)
+        return consume
+    }
+
+    // ── Key UP ────────────────────────────────────────────────────────────
+
+    private fun onKeyUp(key: String, now: Long): Boolean {
+        val downAt = downTimes.remove(key)
+        val consumed = consumedKeys.contains(key)
+
+        if (downAt == null) {
+            // Key was never tracked (e.g. trailing UP after fire cleared downTimes,
+            // or pressed during cooldown): clean up post-fire state and pass through.
+            Log.i(TAG, "UP key=$key untracked consumed=$consumed fired=$fired suppressed=$suppressedKeys")
+            if (key in suppressedKeys) {
+                suppressedKeys.remove(key)
+                if (suppressedKeys.isEmpty()) suppressUntilMs = 0L
+            }
+            consumedKeys.remove(key)
+            if (fired && downTimes.isEmpty()) finishGesture()
+            return consumed
+        }
+
+        cancelUnsatisfiedLongTimers()
+        taps.add(Tap(key, downAt, now))
+        saveDebugEvent(
+            "android.hardware",
+            key,
+            "UP held=[${downTimes.keys.joinToString("+")}] taps=${taps.size}",
+            force = true
+        )
+
+        // Suppression window after firing: drop trailing events of the keys
+        // held at fire time, keep bookkeeping paired.
+        if (now < suppressUntilMs && key in suppressedKeys) {
+            if (downTimes.isEmpty()) finishGesture()
+            return consumed
+        }
+
+        if (fired) {
+            if (downTimes.isEmpty()) finishGesture()
+            return consumed
+        }
+
+        if (now < cooldownUntilMs) {
+            if (downTimes.isEmpty()) finishGesture()
+            return consumed
+        }
+
+        if (downTimes.isNotEmpty()) {
+            // Chord still in progress: consume only keys we consumed on DOWN.
+            return consumed
+        }
+
+        val ordered = taps.map { it.key }
+        val canContinue = canContinueGesture(ordered)
+        // While a longer multi-key shortcut could still complete, defer a
+        // plain single-press match (a sequence starting with the same key
+        // would otherwise be impossible to trigger).
+        val matched = matchReleaseCandidates(now, deferSinglePress = canContinue)
+        val gapInfo = if (taps.size >= 2) " gap=${taps.maxOf{it.downMs}-taps.minOf{it.upMs}} downSpan=${taps.maxOf{it.downMs}-taps.minOf{it.downMs}}" else " held=${now - (taps.lastOrNull()?.downMs ?: now)}"
+        Log.i(TAG, "UP key=$key ordered=$ordered canContinue=$canContinue matched=${matched?.name} taps=${taps.size} down=${downTimes.keys}$gapInfo")
+        if (matched != null) {
+            fire(matched)
+            return consumed
+        }
+        if (canContinue) {
+            scheduleSequenceWait()
+            Log.i(TAG, "Deferred wait ${DISAMBIGUATION_MS}ms for $ordered")
+            return consumed
+        }
+
+        val singlePowerTap = consumed &&
+            key == TriggerKeys.POWER &&
+            taps.size == 1 &&
+            taps.first().key == TriggerKeys.POWER
+        finishGesture()
+        if (singlePowerTap) {
+            performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+            saveDebugEvent("android.hardware", "KEYCODE_POWER", "Short tap -> locked")
+        }
+        return consumed
+    }
+
+    // ── Long-press timers ─────────────────────────────────────────────────
+
+    private fun armLongPressTimers(now: Long) {
+        for (shortcut in shortcuts) {
+            if (longTimers.containsKey(shortcut.id)) continue
+            val delay = when (shortcut.mode) {
+                ShortcutModes.SINGLE_LONG -> {
+                    if (downTimes.size != 1 || shortcut.keys.size != 1) continue
+                    val downAt = downTimes[shortcut.keys.first()] ?: continue
+                    (downAt + LONG_PRESS_MS - now).coerceAtLeast(40L)
+                }
+                ShortcutModes.LONG_TOGETHER -> {
+                    if (downTimes.size < 2 || shortcut.keys.size < 2) continue
+                    if (!shortcut.keys.toSet().all { it in downTimes }) continue
+                    val lastDown = shortcut.keys.maxOf { downTimes[it] ?: now }
+                    (lastDown + LONG_PRESS_MS - now).coerceAtLeast(40L)
+                }
+                else -> continue
+            }
+
+            val timer = Runnable {
+                longTimers.remove(shortcut.id)
+                if (fired || SystemClock.uptimeMillis() < cooldownUntilMs) return@Runnable
+                if (!shortcuts.any { it.id == shortcut.id && it.enabled }) return@Runnable
+                if (!shortcut.keys.toSet().all { it in downTimes }) return@Runnable
+                Log.i(TAG, "Long-press matched: ${shortcut.name}")
+                fire(shortcut)
+            }
+            longTimers[shortcut.id] = timer
+            handler.postDelayed(timer, delay)
+            Log.d(TAG, "Armed ${shortcut.mode} [${shortcut.keys}] in ${delay}ms")
+        }
+    }
+
+    private fun cancelSingleLongTimers() {
+        val ids = longTimers.keys.filter { id ->
+            shortcuts.firstOrNull { it.id == id }?.mode == ShortcutModes.SINGLE_LONG
+        }
+        ids.forEach { id ->
+            longTimers.remove(id)?.let { handler.removeCallbacks(it) }
+        }
+    }
+
+    private fun cancelUnsatisfiedLongTimers() {
+        val stale = longTimers.keys.filter { id ->
+            val sc = shortcuts.firstOrNull { it.id == id }
+            sc == null || !sc.keys.toSet().all { it in downTimes }
+        }
+        stale.forEach { id ->
+            longTimers.remove(id)?.let { handler.removeCallbacks(it) }
+        }
+    }
+
+    // ── Matching ─────────────────────────────────────────────────────────
+
+    /**
+     * True when the taps so far could still become a longer shortcut:
+     * a prefix of an IN_SEQUENCE shortcut, or a subset of a together chord.
+     * While true, the tap buffer is preserved across gestures.
+     */
+    private fun canContinueGesture(ordered: List<String>): Boolean {
+        if (ordered.isEmpty()) return false
+        val set = ordered.toSet()
+        return shortcuts.any { s ->
+            when (s.mode) {
+                ShortcutModes.IN_SEQUENCE ->
+                    s.keys.size > ordered.size && s.keys.take(ordered.size) == ordered
+                ShortcutModes.SHORT_TOGETHER, ShortcutModes.LONG_TOGETHER ->
+                    s.keys.size > set.size && s.keys.toSet().containsAll(set)
+                else -> false
+            }
+        }
+    }
+
+    private fun shouldPreserveBuffer(now: Long): Boolean {
+        if (taps.isEmpty()) return false
+        if (now - taps.last().upMs > SEQUENCE_WAIT_MS) return false
+        return canContinueGesture(taps.map { it.key })
+    }
+
+    private fun matchReleaseCandidates(
+        now: Long,
+        deferSinglePress: Boolean,
+    ): ShortcutConfig? {
+        val ordered = taps.map { it.key }
+        val unique = ordered.toSet()
+        val firstDown = taps.minOf { it.downMs }
+        val lastDown = taps.maxOf { it.downMs }
+        val minUp = taps.minOf { it.upMs }
+        val allShort = taps.all { (it.upMs - it.downMs) <= SHORT_MAX_MS }
+        val noRepeats = ordered.distinct().size == ordered.size
+        // Every key held at the same moment?
+        val overlapped = taps.size >= 2 && lastDown < minUp
+        // How long ALL keys were held simultaneously.
+        val overlapMs = if (overlapped) minUp - lastDown else 0L
+        // Chord-like: overlapped or released/next-pressed within a few ms.
+        val chordLike = taps.size >= 2 && (lastDown - minUp) <= TOGETHER_SLOP_MS
+        val singleHeldMs = if (taps.size == 1) taps.first().upMs - taps.first().downMs else 0L
+
+        // 1) Long-press fallbacks (the hold timer normally fires first; this
+        //    catches releases a few ms early).
+        //    When no SHORT shortcut competes for the same keys, accept a
+        //    much shorter hold: there is nothing to disambiguate against.
+        val hasShortTogether = shortcuts.any {
+            it.mode == ShortcutModes.SHORT_TOGETHER && it.keys.toSet() == unique
+        }
+        val hasSinglePress = shortcuts.any {
+            it.mode == ShortcutModes.SINGLE_PRESS && it.keys.toSet() == unique
+        }
+        val longTogetherMin = if (hasShortTogether) LONG_RELEASE_MIN_MS else 100L
+        val singleLongMin = if (hasSinglePress) LONG_RELEASE_MIN_MS else 250L
+
+        val longMatch = shortcuts
+            .filter { s ->
+                when (s.mode) {
+                    ShortcutModes.SINGLE_LONG ->
+                        s.keys.size == 1 && ordered == s.keys &&
+                            singleHeldMs >= singleLongMin
+                    ShortcutModes.LONG_TOGETHER ->
+                        s.keys.size >= 2 && noRepeats && overlapped &&
+                            unique == s.keys.toSet() &&
+                            overlapMs >= longTogetherMin
+                    else -> false
+                }
+            }
+            .maxByOrNull { it.keys.size }
+        if (longMatch != null) return longMatch
+
+        val shortTogether = shortcuts.filter { s ->
+            s.mode == ShortcutModes.SHORT_TOGETHER &&
+                s.keys.size >= 2 && noRepeats &&
+                unique == s.keys.toSet() &&
+                (lastDown - firstDown) <= TOGETHER_DOWN_GAP_MS &&
+                (now - firstDown) <= TOGETHER_TOTAL_MS
+        }
+        val sequence = shortcuts.filter { s ->
+            s.mode == ShortcutModes.IN_SEQUENCE &&
+                s.keys.size >= 2 &&
+                ordered == s.keys &&
+                taps.zipWithNext().all { (a, b) ->
+                    val gap = b.downMs - a.upMs
+                    gap >= -SEQUENCE_OVERLAP_MS && gap <= SEQUENCE_GAP_MS
+                }
+        }
+        val single = if (deferSinglePress) {
+            null
+        } else {
+            shortcuts.firstOrNull { s ->
+                s.mode == ShortcutModes.SINGLE_PRESS &&
+                    s.keys.size == 1 && ordered == s.keys && allShort
+            }
+        }
+
+        val bestTogether = shortTogether.maxByOrNull { it.keys.size }
+        val bestSequence = sequence.maxByOrNull { it.keys.size }
+
+        // Near-simultaneous keys are a chord gesture, so together wins;
+        // clearly separated taps are a sequence.
+        return when {
+            chordLike -> bestTogether ?: bestSequence ?: single
+            else -> bestSequence ?: bestTogether ?: single
+        }
+    }
+
+    private fun scheduleSequenceWait() {
+        cancelSequenceWait()
+        val runnable = Runnable {
+            sequenceWait = null
+            if (fired || downTimes.isNotEmpty() || taps.isEmpty()) return@Runnable
+            // The longer gesture never came: run a deferred single press
+            // instead of silently dropping it.
+            val fallback = matchReleaseCandidates(
+                SystemClock.uptimeMillis(), deferSinglePress = false
+            )
+            Log.i(TAG, "Disambiguation wait fired fallback=${fallback?.name} taps=${taps.map { it.key }}")
+            if (fallback != null) {
+                fire(fallback)
+            } else {
+                finishGesture()
+            }
+        }
+        sequenceWait = runnable
+        handler.postDelayed(runnable, DISAMBIGUATION_MS)
+    }
+
+    // ── Firing / cleanup ─────────────────────────────────────────────────
+
+    private fun fire(shortcut: ShortcutConfig) {
+        fired = true
+        val now = SystemClock.uptimeMillis()
+        cooldownUntilMs = now + COOLDOWN_MS
+        suppressUntilMs = now + POST_FIRE_SUPPRESS_MS
+        suppressedKeys.clear()
+        suppressedKeys.addAll(downTimes.keys)
+        clearLongTimers()
+        cancelSequenceWait()
+        taps.clear()
+        acquiredWakeLock()
+        ActionExecutor.execute(this, shortcut, "button combo")
+        // Reset gesture state immediately so the next press starts clean.
+        fired = false
+        downTimes.clear()
+        suppressedKeys.clear()
+        cooldownUntilMs = 0L
+        suppressUntilMs = 0L
+        saveDebugEvent(
+            "Combo",
+            shortcut.name,
+            "${shortcut.mode} [${shortcut.keys.joinToString("+")}]",
+            force = true
+        )
+    }
+
+    private fun finishGesture() {
+        clearLongTimers()
+        cancelSequenceWait()
+        downTimes.clear()
+        consumedKeys.clear()
+        suppressedKeys.clear()
+        taps.clear()
+        fired = false
+    }
+
+    private fun clearLongTimers() {
+        longTimers.values.forEach { handler.removeCallbacks(it) }
+        longTimers.clear()
+    }
+
+    private fun cancelSequenceWait() {
+        sequenceWait?.let { handler.removeCallbacks(it) }
+        sequenceWait = null
+    }
+
+    private fun clearAllTimers() {
+        clearLongTimers()
+        cancelSequenceWait()
+        cancelPowerMenuCallbacks()
+    }
+
+    private fun cancelPowerMenuCallbacks() {
+        powerMenuDismissRunnable?.let { handler.removeCallbacks(it) }
+        powerMenuDismissRunnable = null
+        powerMenuActionRunnable?.let { handler.removeCallbacks(it) }
+        powerMenuActionRunnable = null
+    }
+
+    private fun acquiredWakeLock() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            if (wakeLock == null) {
+                wakeLock = pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK, "KeyShift:Shortcut"
+                ).apply { setReferenceCounted(false) }
+            }
+            wakeLock?.acquire(WAKELOCK_MS)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to acquire wakeLock", e)
+        }
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+        // Key filtering delivers onKeyEvent without window inspection; only
+        // window-state changes are requested so we can spot the Vivo power menu.
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString().orEmpty()
+        val cls = event.className?.toString().orEmpty()
+        val text = event.text.joinToString(" ")
+            .replace('\n', ' ')
+            .take(160)
+        recordWindowEvent(pkg, cls, text)
+        if (isVivoPowerMenu(pkg, cls, text)) handlePowerMenuWindow()
+    }
+
+    private fun isVivoPowerMenu(pkg: String, cls: String, text: String): Boolean {
+        if (cls.contains("GlobalActions", ignoreCase = true) ||
+            text.contains("GlobalActions", ignoreCase = true)
+        ) return true
+        val fromSystemUi = pkg == "com.vivo.systemuiplugin" || pkg == "com.android.systemui"
+        if (!fromSystemUi) return false
+        return text.contains("Power off", ignoreCase = true) ||
+            text.contains("Swipe to power off", ignoreCase = true) ||
+            text.contains("Swipe to restart", ignoreCase = true)
+    }
+
+    private fun handlePowerMenuWindow() {
+        val now = SystemClock.uptimeMillis()
+        if (now < powerMenuBusyUntilMs) return
+        if (isRecording() || ShortcutStore.isPaused(this) || !isInteractive()) return
+        reloadShortcuts()
+        val shortcut = shortcuts.firstOrNull { s ->
+            s.enabled &&
+                s.mode == ShortcutModes.SHORT_TOGETHER &&
+                s.keys.toSet() == setOf(TriggerKeys.POWER, TriggerKeys.VOLUME_UP)
+        } ?: return
+
+        powerMenuBusyUntilMs = now + POWER_MENU_DEBOUNCE_MS
+        cancelPowerMenuCallbacks()
+        saveDebugEvent(
+            "power-menu",
+            "VivoGlobalActions",
+            "Dismissing menu for ${shortcut.name}",
+            force = true
+        )
+
+        val dismiss = Runnable {
+            powerMenuDismissRunnable = null
+            if (isRecording() || ShortcutStore.isPaused(this)) return@Runnable
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            val runAction = Runnable {
+                powerMenuActionRunnable = null
+                if (ShortcutStore.isPaused(this)) return@Runnable
+                acquiredWakeLock()
+                ActionExecutor.execute(this, shortcut, "power menu chord")
+                saveDebugEvent(
+                    "Combo",
+                    shortcut.name,
+                    "${shortcut.mode} [${shortcut.keys.joinToString("+")}] via power menu",
+                    force = true
+                )
+            }
+            powerMenuActionRunnable = runAction
+            handler.postDelayed(runAction, POWER_MENU_ACTION_DELAY_MS)
+        }
+        powerMenuDismissRunnable = dismiss
+        handler.postDelayed(dismiss, POWER_MENU_DISMISS_DELAY_MS)
+    }
+
+    private fun recordWindowEvent(pkg: String, cls: String, text: String) {
+        val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        val prefs = getSharedPreferences(DEBUG_PREFS, Context.MODE_PRIVATE)
+        val prior = prefs.getString("window_log", "") ?: ""
+        val entries = (if (prior.isEmpty()) emptyList() else prior.split('\n'))
+            .plus("$timeStr ${pkg.ifEmpty { "?" }}/${cls.substringAfterLast('.', cls).ifEmpty { "?" }} ${text.take(60)}")
+            .takeLast(MAX_WINDOW_LOG)
+        prefs.edit()
+            .putString("window_log", entries.joinToString("\n"))
+            .putString("last_window_pkg", pkg)
+            .putString("last_window_class", cls)
+            .putString("last_window_text", text)
+            .putString("last_window_time", timeStr)
+            .apply()
+    }
+
+    override fun onInterrupt() {
+        clearAllTimers()
+        Log.i(TAG, "Service interrupted")
+    }
+
+    private fun saveDebugEvent(pkg: String, className: String, text: String, force: Boolean = false) {
+        val signature = "$pkg|$className|$text"
+        if (!force && signature == lastDebugSignature) return
+        lastDebugSignature = signature
+        val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        getSharedPreferences(DEBUG_PREFS, Context.MODE_PRIVATE).edit()
+            .putString("last_event_pkg", pkg)
+            .putString("last_event_class", className)
+            .putString("last_event_text", text)
+            .putString("last_event_time", timeStr)
+            .apply()
+    }
+}
