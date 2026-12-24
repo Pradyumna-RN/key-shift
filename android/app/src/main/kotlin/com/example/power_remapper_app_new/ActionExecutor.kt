@@ -649,16 +649,34 @@ object ActionExecutor {
     fun needsVisibleScreen(action: String): Boolean =
         action == ShortcutActions.SCREENSHOT || needsUnlock(action)
 
+    private const val WAKE_BEFORE_ACTION_MS = 450L
+
+    private fun isInteractive(context: Context): Boolean =
+        (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
+
     /**
-     * Executes [shortcut], routing UI actions through [AssistActivity]
-     * (showWhenLocked) to request keyguard dismissal when the device is
-     * locked. Locked-friendly actions run immediately without unlocking.
+     * Executes [shortcut] correctly in every lock / screen state:
+     *  - Locked + UI action: routes through [AssistActivity] (showWhenLocked)
+     *    to request keyguard dismissal, then runs after the phone unlocks.
+     *  - Screen off + action that needs a visible screen (screenshot, or a UI
+     *    action when no keyguard is showing): wakes the display first, then
+     *    runs once it has settled.
+     *  - Everything else (flashlight, ringer, media, vibrate, volume…): runs
+     *    immediately without waking or unlocking.
      */
     fun executeRespectingLock(
         context: Context,
         shortcut: ShortcutConfig,
         source: String,
+    ): String = executeRespectingLock(context, shortcut, source, allowWake = true)
+
+    private fun executeRespectingLock(
+        context: Context,
+        shortcut: ShortcutConfig,
+        source: String,
+        allowWake: Boolean,
     ): String {
+        val appContext = context.applicationContext
         val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         if (keyguard?.isKeyguardLocked == true && needsUnlock(shortcut.action)) {
             val intent = Intent(context, AssistActivity::class.java).apply {
@@ -671,6 +689,20 @@ object ActionExecutor {
             } else {
                 "FAILED to open unlock prompt"
             }
+        }
+        if (allowWake && !isInteractive(context) && needsVisibleScreen(shortcut.action)) {
+            wakeScreen(appContext)
+            mainHandler.postDelayed({
+                if (!ShortcutStore.isPaused(appContext)) {
+                    executeRespectingLock(
+                        appContext,
+                        shortcut,
+                        "$source (screen woken)",
+                        allowWake = false,
+                    )
+                }
+            }, WAKE_BEFORE_ACTION_MS)
+            return "Waking screen for ${shortcut.name}"
         }
         return execute(context, shortcut, source)
     }

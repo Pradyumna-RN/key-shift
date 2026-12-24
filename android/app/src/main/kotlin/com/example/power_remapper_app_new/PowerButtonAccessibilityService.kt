@@ -81,6 +81,9 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         @Volatile
         private var lastPowerChordClaimMs = 0L
 
+        @Volatile
+        private var activeInstance: PowerButtonAccessibilityService? = null
+
         /**
          * Shared debounce between the power-menu window path and the
          * screen-on/off receiver path. Returns true only for the first caller
@@ -96,6 +99,15 @@ class PowerButtonAccessibilityService : AccessibilityService() {
             }
             lastPowerChordClaimMs = nowMs
             return true
+        }
+
+        /**
+         * Tells the running matcher that an inferred POWER gesture (chord or
+         * sequence from the screen change) already claimed this physical
+         * press, so any in-flight volume-only gesture is dropped.
+         */
+        fun suppressAfterInferredPower() {
+            activeInstance?.suppressInferredPowerGesture()
         }
     }
 
@@ -135,6 +147,7 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         serviceInfo = info
 
         ActionExecutor.accessibilityService = this
+        activeInstance = this
         registerScreenOffReceiver()
         reloadShortcuts()
         Log.i(TAG, "Service connected; ${shortcuts.size} shortcuts loaded")
@@ -160,18 +173,28 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         }
     }
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        teardownServiceState()
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
+        teardownServiceState()
+        super.onDestroy()
+    }
+
+    private fun teardownServiceState() {
         clearAllTimers()
         if (screenOffReceiverRegistered) {
             runCatching { unregisterReceiver(screenOffReceiver) }
             screenOffReceiverRegistered = false
         }
+        if (activeInstance === this) activeInstance = null
         if (ActionExecutor.accessibilityService === this) {
             ActionExecutor.accessibilityService = null
         }
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
-        super.onDestroy()
     }
 
     // ── Configuration ──────────────────────────────────────────────────────
@@ -200,7 +223,13 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         if (!isDown && !isUp) return super.onKeyEvent(event)
 
         emitHardwareEvent(key, if (isDown) "down" else "up")
-        if (isDown) KeyActivityTracker.onDown(key) else KeyActivityTracker.onUp(key)
+        if (isDown) {
+            // Keep the original down time while a key auto-repeats so hold
+            // duration stays accurate for the power-gesture inference.
+            if (event.repeatCount == 0) KeyActivityTracker.onDown(key)
+        } else {
+            KeyActivityTracker.onUp(key)
+        }
 
         if (isRecording() || ShortcutStore.isPaused(this)) return false
 
@@ -227,8 +256,14 @@ class PowerButtonAccessibilityService : AccessibilityService() {
 
     private fun onKeyDown(key: String, repeatCount: Int, now: Long): Boolean {
         Log.i(TAG, "DOWN key=$key repeat=$repeatCount down=${downTimes.keys} taps=${taps.map { it.key }} fired=$fired suppressed=$suppressedKeys suppressUntil=${suppressUntilMs>now}")
-        // Screen off: never interfere, the system must handle wake-up.
-        if (!isInteractive()) return false
+        // Screen off / locked: never consume POWER so the system can wake the
+        // screen (power chords are inferred by PowerScreenReceiver). Volume
+        // keys still run through the matcher so shortcuts keep working while
+        // the phone is locked and the display is off.
+        if (!isInteractive() && key == TriggerKeys.POWER) return false
+        if (key == TriggerKeys.POWER) {
+            KeyActivityTracker.markPowerHandledByService(now)
+        }
 
         // Post-fire suppression: swallow ONLY the trailing events of keys
         // that were held when the shortcut fired, so the target app doesn't
@@ -467,8 +502,9 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         val overlapped = taps.size >= 2 && lastDown < minUp
         // How long ALL keys were held simultaneously.
         val overlapMs = if (overlapped) minUp - lastDown else 0L
-        // Chord-like: overlapped or released/next-pressed within a few ms.
-        val chordLike = taps.size >= 2 && (lastDown - minUp) <= TOGETHER_SLOP_MS
+        // Released-then-pressed within a few ms: a sloppy chord, used only
+        // when no sequence mapping matches the same taps.
+        val sloppyTogether = taps.size >= 2 && (lastDown - minUp) <= TOGETHER_SLOP_MS
         val singleHeldMs = if (taps.size == 1) taps.first().upMs - taps.first().downMs else 0L
 
         // 1) Long-press fallbacks (the hold timer normally fires first; this
@@ -528,11 +564,15 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         val bestTogether = shortTogether.maxByOrNull { it.keys.size }
         val bestSequence = sequence.maxByOrNull { it.keys.size }
 
-        // Near-simultaneous keys are a chord gesture, so together wins;
-        // clearly separated taps are a sequence.
+        // Keys actually held together are a chord. Keys tapped one after
+        // another are a sequence when a sequence mapping matches; a quick
+        // release-then-press still counts as a sloppy chord only when no
+        // sequence mapping competes.
         return when {
-            chordLike -> bestTogether ?: bestSequence ?: single
-            else -> bestSequence ?: bestTogether ?: single
+            overlapped -> bestTogether ?: bestSequence ?: single
+            bestSequence != null -> bestSequence
+            bestTogether != null && sloppyTogether -> bestTogether
+            else -> single
         }
     }
 
@@ -620,6 +660,32 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         powerMenuActionRunnable = null
     }
 
+    /**
+     * Drops any in-flight/pending volume-only gesture because the
+     * screen-change path already claimed this physical press as a POWER
+     * chord or sequence. Trailing key-up events of held keys are swallowed
+     * by the regular post-fire suppression window.
+     */
+    private fun suppressInferredPowerGesture() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            applyInferredPowerSuppression()
+        } else {
+            handler.post { applyInferredPowerSuppression() }
+        }
+    }
+
+    private fun applyInferredPowerSuppression() {
+        clearLongTimers()
+        cancelSequenceWait()
+        val now = SystemClock.uptimeMillis()
+        suppressedKeys.clear()
+        suppressedKeys.addAll(downTimes.keys)
+        taps.clear()
+        fired = false
+        cooldownUntilMs = 0L
+        suppressUntilMs = now + POST_FIRE_SUPPRESS_MS
+    }
+
     private fun acquiredWakeLock() {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
@@ -681,7 +747,19 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         // the action can run directly or needs an unlock prompt.
         if (isRecording() || ShortcutStore.isPaused(this)) return
         reloadShortcuts()
-        val shortcut = shortcuts.firstOrNull { s ->
+        // Prefer a matching sequence when the volume key was already released
+        // before the menu appeared; otherwise the power menu itself is strong
+        // evidence of Vol Up + Power pressed together.
+        val gesture = PowerGestureClassifier.classify(
+            shortcuts = shortcuts,
+            nowMs = now,
+            heldVolumeDownMs = KeyActivityTracker.heldVolumeDownMs(),
+            recentVolumeTaps = KeyActivityTracker.recentVolumeTaps(
+                now,
+                PowerGestureClassifier.SEQUENCE_GAP_MS,
+            ),
+        )
+        val shortcut = gesture?.shortcut ?: shortcuts.firstOrNull { s ->
             s.enabled &&
                 s.mode == ShortcutModes.SHORT_TOGETHER &&
                 s.keys.toSet() == setOf(TriggerKeys.POWER, TriggerKeys.VOLUME_UP)
@@ -752,6 +830,8 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         val now = SystemClock.uptimeMillis()
         val elapsed = (now - pendingPowerDetectedAt).coerceAtLeast(0L)
         acquiredWakeLock()
+        // Drop any volume-only gesture that started alongside this chord.
+        applyInferredPowerSuppression()
         val result = ActionExecutor.executeRespectingLock(this, shortcut, "power menu chord")
         Log.i(TAG, "Power menu chord ${shortcut.name} after +${elapsed}ms ($how) -> $result")
         saveDebugEvent(
