@@ -3,11 +3,14 @@ package com.example.keyshift_tv
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
+import android.content.Context
 import android.content.Intent
 import android.graphics.Path
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
@@ -15,38 +18,58 @@ import android.view.accessibility.AccessibilityEvent
 /**
  * Intercepts hardware key events from the TV remote and runs mapped actions.
  *
- * Rules:
+ * Timing / matching strategy ported from the phone app's proven
+ * PowerButtonAccessibilityService:
+ *  - Monotonic [SystemClock.uptimeMillis] for all gesture timing.
+ *  - Long-press timer at [LONG_PRESS_MS] with a release-time fallback at
+ *    [LONG_RELEASE_MIN_MS] (or [LONG_ONLY_RELEASE_MIN_MS] when no short/double
+ *    action competes for the same button), so a delayed handler never causes a
+ *    missed long press.
+ *  - Double-press disambiguation on release with a [DOUBLE_PRESS_GAP_MS] window
+ *    and a single-press fallback timer when no second press arrives.
+ *  - Post-fire suppression of trailing auto-repeat / UP events and a short
+ *    cooldown, plus a partial WakeLock while an action executes.
  *  - Unmapped buttons always pass through untouched.
- *  - While KeyShift TV is on screen, or when listening is paused, every key
- *    passes through so normal navigation works.
- *  - While "Capture remote button" is active, the next key press is consumed
- *    and reported to the app UI instead of running an action.
- *  - One button can have up to three independent actions: single press,
- *    double press and long press. Unassigned triggers keep the normal
- *    behaviour of the remote button.
  */
 class TvAccessibilityService : AccessibilityService() {
     companion object {
         const val TAG = "TvAccessibilityService"
         private const val LONG_PRESS_MS = 500L
-        private const val DOUBLE_PRESS_WINDOW_MS = 350L
+        private const val LONG_RELEASE_MIN_MS = 400L
+        private const val LONG_ONLY_RELEASE_MIN_MS = 250L
+        private const val SHORT_MAX_MS = 480L
+        private const val DOUBLE_PRESS_GAP_MS = 350L
+        private const val POST_FIRE_SUPPRESS_MS = 550L
+        private const val COOLDOWN_MS = 200L
+        private const val WAKELOCK_MS = 2000L
     }
 
-    private data class KeyState(
+    private data class KeyGesture(
+        val keyCode: Int,
         val single: TvMapping?,
         val double: TvMapping?,
         val long: TvMapping?,
+        val downAt: Long,
         var longFired: Boolean = false,
         var doubleFired: Boolean = false,
         var firedOnDown: Boolean = false,
-        var awaitingSecondPress: Boolean = false,
-        var firstUpTime: Long = 0L,
         var longRunnable: Runnable? = null,
-        var doubleRunnable: Runnable? = null,
     )
 
+    private class FirstTap(
+        val upAt: Long,
+        val single: TvMapping?,
+    ) {
+        var runnable: Runnable? = null
+    }
+
     private val handler = Handler(Looper.getMainLooper())
-    private val keyStates = mutableMapOf<Int, KeyState>()
+    private val gestures = mutableMapOf<Int, KeyGesture>()
+    private val pendingFirstTap = mutableMapOf<Int, FirstTap>()
+    private val suppressedKeys = mutableSetOf<Int>()
+    private var suppressUntilMs = 0L
+    private var cooldownUntilMs = 0L
+    private var wakeLock: PowerManager.WakeLock? = null
     private var mappings: List<TvMapping> = emptyList()
     private var captureSuppressKeyCode = -1
 
@@ -56,7 +79,7 @@ class TvAccessibilityService : AccessibilityService() {
         info.flags = info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
         info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
-        info.notificationTimeout = 0
+        info.notificationTimeout = 10
         serviceInfo = info
 
         TvActionExecutor.accessibilityService = this
@@ -70,12 +93,12 @@ class TvAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        clearKeyStates()
+        clearAllState()
         Log.i(TAG, "Service interrupted")
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        clearKeyStates()
+        clearAllState()
         TvRuntimeState.serviceConnected = false
         if (TvActionExecutor.accessibilityService === this) {
             TvActionExecutor.accessibilityService = null
@@ -84,7 +107,7 @@ class TvAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        clearKeyStates()
+        clearAllState()
         TvRuntimeState.serviceConnected = false
         if (TvActionExecutor.accessibilityService === this) {
             TvActionExecutor.accessibilityService = null
@@ -96,12 +119,24 @@ class TvAccessibilityService : AccessibilityService() {
         mappings = TvMappingStore.getMappings(this)
     }
 
-    private fun clearKeyStates() {
-        keyStates.values.forEach { state ->
-            state.longRunnable?.let { handler.removeCallbacks(it) }
-            state.doubleRunnable?.let { handler.removeCallbacks(it) }
-        }
-        keyStates.clear()
+    private fun clearAllState() {
+        gestures.values.forEach { g -> g.longRunnable?.let { handler.removeCallbacks(it) } }
+        gestures.clear()
+        pendingFirstTap.values.forEach { t -> t.runnable?.let { handler.removeCallbacks(it) } }
+        pendingFirstTap.clear()
+        suppressedKeys.clear()
+        suppressUntilMs = 0L
+        cooldownUntilMs = 0L
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+    }
+
+    private fun cancelGesture(keyCode: Int) {
+        gestures.remove(keyCode)?.longRunnable?.let { handler.removeCallbacks(it) }
+    }
+
+    private fun cancelPendingFirstTap(keyCode: Int) {
+        pendingFirstTap.remove(keyCode)?.runnable?.let { handler.removeCallbacks(it) }
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
@@ -137,106 +172,175 @@ class TvAccessibilityService : AccessibilityService() {
             return false
         }
 
-        if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            reloadMappings()
-            val active = mappings.filter { it.enabled && it.keyCode == keyCode }
-            val single = active.firstOrNull { it.trigger == TvTriggers.PRESS }
-            val double = active.firstOrNull { it.trigger == TvTriggers.DOUBLE_PRESS }
-            val long = active.firstOrNull { it.trigger == TvTriggers.LONG_PRESS }
-            if (single == null && double == null && long == null) return false
+        val now = SystemClock.uptimeMillis()
 
-            // Second press within the double-press window after a short first release.
-            val pending = keyStates[keyCode]
-            if (pending != null && pending.awaitingSecondPress &&
-                System.currentTimeMillis() - pending.firstUpTime <= DOUBLE_PRESS_WINDOW_MS
-            ) {
-                pending.doubleRunnable?.let { handler.removeCallbacks(it) }
-                pending.doubleRunnable = null
-                pending.awaitingSecondPress = false
-                pending.doubleFired = true
-                Log.i(TAG, "Double press $keyCode -> ${double?.action}")
-                double?.let { fire(it) }
+        // Post-fire suppression swallows trailing auto-repeat and UP events
+        // from the press that just fired, but a brand-new press breaks out.
+        if (now < suppressUntilMs && keyCode in suppressedKeys) {
+            if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                suppressedKeys.remove(keyCode)
+                if (suppressedKeys.isEmpty()) suppressUntilMs = 0L
+                if (cooldownUntilMs > now) return true
+            } else {
                 return true
             }
-
-            // Drop any stale state for this key from an earlier gesture.
-            keyStates.remove(keyCode)?.let { stale ->
-                stale.longRunnable?.let { handler.removeCallbacks(it) }
-                stale.doubleRunnable?.let { handler.removeCallbacks(it) }
-            }
-            val state = KeyState(single = single, double = double, long = long)
-            keyStates[keyCode] = state
-
-            if (long != null) {
-                // Long press fires after holding the button for 0.5s.
-                val runnable = Runnable {
-                    val current = keyStates[keyCode] ?: return@Runnable
-                    if (current.longFired || current.doubleFired) return@Runnable
-                    current.longFired = true
-                    current.longRunnable = null
-                    Log.i(TAG, "Long press $keyCode -> ${long.action}")
-                    fire(long)
-                }
-                state.longRunnable = runnable
-                handler.postDelayed(runnable, LONG_PRESS_MS)
-            }
-
-            // Fire single press immediately only when no ambiguity exists
-            // (no double or long mapping on this button).
-            if (long == null && double == null && single != null) {
-                state.firedOnDown = true
-                Log.i(TAG, "Press $keyCode -> ${single.action}")
-                fire(single)
-            }
-            return true
         }
 
-        if (action == KeyEvent.ACTION_DOWN) {
-            // Auto-repeat of a mapped key: consume while held.
-            return keyStates.containsKey(keyCode)
+        if (action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) {
+            // Consume auto-repeat while a gesture or double-press wait is active.
+            return gestures.containsKey(keyCode) || pendingFirstTap.containsKey(keyCode)
         }
 
-        // ACTION_UP
-        val state = keyStates[keyCode] ?: return false
-        state.longRunnable?.let { handler.removeCallbacks(it) }
-        state.longRunnable = null
+        return if (action == KeyEvent.ACTION_DOWN) {
+            onKeyDown(keyCode, now)
+        } else {
+            onKeyUp(keyCode, now)
+        }
+    }
 
-        if (state.doubleFired || state.longFired) {
-            keyStates.remove(keyCode)
-            return true
+    private fun onKeyDown(keyCode: Int, now: Long): Boolean {
+        reloadMappings()
+        val active = mappings.filter { it.enabled && it.keyCode == keyCode }
+        val single = active.firstOrNull { it.trigger == TvTriggers.PRESS }
+        val double = active.firstOrNull { it.trigger == TvTriggers.DOUBLE_PRESS }
+        val long = active.firstOrNull { it.trigger == TvTriggers.LONG_PRESS }
+        if (single == null && double == null && long == null) return false
+
+        if (now < cooldownUntilMs) return true
+
+        // Second press within the double-press window?
+        val pending = pendingFirstTap[keyCode]
+        if (pending != null) {
+            cancelPendingFirstTap(keyCode)
+            if (now - pending.upAt <= DOUBLE_PRESS_GAP_MS && double != null) {
+                val g = KeyGesture(
+                    keyCode = keyCode,
+                    single = single,
+                    double = double,
+                    long = long,
+                    downAt = now,
+                    doubleFired = true,
+                )
+                gestures[keyCode] = g
+                Log.i(TAG, "Double press started for $keyCode")
+                return true
+            }
         }
 
-        if (state.double != null) {
-            // Wait briefly for a possible second press before deciding
-            // between single press and double press.
-            state.awaitingSecondPress = true
-            state.firstUpTime = System.currentTimeMillis()
+        cancelGesture(keyCode)
+        val g = KeyGesture(
+            keyCode = keyCode,
+            single = single,
+            double = double,
+            long = long,
+            downAt = now,
+        )
+        gestures[keyCode] = g
+
+        if (long != null) {
+            val delay = (g.downAt + LONG_PRESS_MS - now).coerceAtLeast(40L)
             val runnable = Runnable {
-                val current = keyStates[keyCode] ?: return@Runnable
-                if (!current.awaitingSecondPress) return@Runnable
-                keyStates.remove(keyCode)
-                if (!current.longFired && !current.firedOnDown) {
-                    current.single?.let {
-                        Log.i(TAG, "Short release $keyCode -> ${it.action}")
-                        fire(it)
-                    }
-                }
+                val current = gestures[keyCode]
+                if (current !== g || current.longFired || current.doubleFired) return@Runnable
+                current.longFired = true
+                current.longRunnable = null
+                Log.i(TAG, "Long press (timer) $keyCode -> ${long.action}")
+                fire(long)
             }
-            state.doubleRunnable = runnable
-            handler.postDelayed(runnable, DOUBLE_PRESS_WINDOW_MS)
-            return true
+            g.longRunnable = runnable
+            handler.postDelayed(runnable, delay)
         }
 
-        keyStates.remove(keyCode)
-        if (!state.longFired && !state.firedOnDown && state.single != null) {
-            Log.i(TAG, "Short release $keyCode -> ${state.single.action}")
-            fire(state.single)
+        // Fast path: only a single-press action exists, so fire immediately
+        // on key down with zero added latency.
+        if (single != null && double == null && long == null) {
+            g.firedOnDown = true
+            Log.i(TAG, "Press $keyCode -> ${single.action}")
+            fire(single)
         }
         return true
     }
 
+    private fun onKeyUp(keyCode: Int, now: Long): Boolean {
+        val g = gestures[keyCode] ?: return false
+        g.longRunnable?.let { handler.removeCallbacks(it) }
+        g.longRunnable = null
+
+        if (g.doubleFired) {
+            cancelGesture(keyCode)
+            g.double?.let {
+                Log.i(TAG, "Double press $keyCode -> ${it.action}")
+                fire(it)
+            }
+            return true
+        }
+        if (g.longFired) {
+            cancelGesture(keyCode)
+            return true
+        }
+
+        val heldMs = now - g.downAt
+        val longReleaseMin =
+            if (g.single == null && g.double == null) LONG_ONLY_RELEASE_MIN_MS
+            else LONG_RELEASE_MIN_MS
+
+        // Release-time fallback: catches holds that ended just before the
+        // 500ms timer fired, or when the main thread was busy.
+        if (g.long != null && heldMs >= longReleaseMin) {
+            cancelGesture(keyCode)
+            Log.i(TAG, "Long press (release ${heldMs}ms) $keyCode -> ${g.long.action}")
+            fire(g.long)
+            return true
+        }
+
+        if (g.double != null) {
+            cancelGesture(keyCode)
+            val firstTap = FirstTap(upAt = now, single = g.single)
+            val runnable = Runnable {
+                if (pendingFirstTap[keyCode] !== firstTap) return@Runnable
+                pendingFirstTap.remove(keyCode)
+                firstTap.single?.let {
+                    Log.i(TAG, "Single press (double window expired) $keyCode -> ${it.action}")
+                    fire(it)
+                }
+            }
+            firstTap.runnable = runnable
+            pendingFirstTap[keyCode] = firstTap
+            handler.postDelayed(runnable, DOUBLE_PRESS_GAP_MS)
+            return true
+        }
+
+        cancelGesture(keyCode)
+        if (!g.firedOnDown && g.single != null && heldMs <= SHORT_MAX_MS) {
+            Log.i(TAG, "Short release ${heldMs}ms $keyCode -> ${g.single.action}")
+            fire(g.single)
+        }
+        return true
+    }
+
+    private fun acquireWakeLock() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            if (wakeLock == null) {
+                wakeLock = pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK, "KeyShiftTV:Trigger"
+                ).apply { setReferenceCounted(false) }
+            }
+            wakeLock?.acquire(WAKELOCK_MS)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to acquire wake lock", e)
+        }
+    }
+
     private fun fire(mapping: TvMapping) {
         if (TvMappingStore.isPaused(this)) return
+        acquireWakeLock()
+        val now = SystemClock.uptimeMillis()
+        suppressUntilMs = now + POST_FIRE_SUPPRESS_MS
+        suppressedKeys.add(mapping.keyCode)
+        cooldownUntilMs = now + COOLDOWN_MS
+        cancelGesture(mapping.keyCode)
+        cancelPendingFirstTap(mapping.keyCode)
         TvActionExecutor.execute(this, mapping, "remote ${mapping.keyLabel}")
     }
 
