@@ -112,9 +112,34 @@ class _ActionPickerDialog extends StatelessWidget {
     final width = math.min(580.0, size.width - 40);
     final height = math.min(446.0, size.height - 40);
     final hasSelection = tvActionById(selectedId) != null;
-    final autofocusId = hasSelection ? selectedId : kTvActions.first.id;
+    final autofocusId = hasSelection ? selectedId : kActionNormal;
 
     final children = <Widget>[];
+    // Normal (default) is always available at the top of the list so any
+    // assigned action can be reverted to the button's original behaviour.
+    children.add(
+      Padding(
+        padding: const EdgeInsets.fromLTRB(22, 10, 22, 4),
+        child: Text(
+          'DEFAULT',
+          style: const TextStyle(
+            color: TvColors.muted,
+            fontSize: 10.5,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.2,
+            height: 1.2,
+          ),
+        ),
+      ),
+    );
+    children.add(
+      _ActionOption(
+        action: kTvActionNormal,
+        selected: selectedId == null || selectedId == kActionNormal,
+        autofocus: autofocusId == kActionNormal,
+        onTap: () => Navigator.of(context).pop(kTvActionNormal),
+      ),
+    );
     for (final group in kTvActionGroups) {
       final actions = kTvActions.where((a) => a.group == group).toList();
       if (actions.isEmpty) continue;
@@ -134,111 +159,12 @@ class _ActionPickerDialog extends StatelessWidget {
         ),
       );
       for (final action in actions) {
-        final selected = action.id == selectedId;
         children.add(
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-            child: TvFocusable(
-              key: ValueKey('action-option-${action.id}'),
-              autofocus: action.id == autofocusId,
-              onTap: () => Navigator.of(context).pop(action),
-              semanticLabel: '${action.label}. ${action.description}',
-              builder: (context, focused) {
-                return AnimatedContainer(
-                  duration: const Duration(milliseconds: 120),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: focused
-                        ? TvColors.segmentSelected
-                        : selected
-                        ? TvColors.olive
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: focused
-                          ? TvColors.lime
-                          : selected
-                          ? TvColors.lime.withValues(alpha: 0.45)
-                          : Colors.transparent,
-                      width: focused ? 2.2 : 1,
-                    ),
-                    boxShadow: focused
-                        ? [
-                            BoxShadow(
-                              color: TvColors.lime.withValues(alpha: 0.18),
-                              blurRadius: 14,
-                            ),
-                          ]
-                        : const [],
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          color: focused
-                              ? TvColors.surfaceElevated
-                              : TvColors.surfaceElevated,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: TvColors.chipBorder),
-                        ),
-                        child: Icon(
-                          action.icon,
-                          size: 18,
-                          color: focused ? TvColors.lime : TvColors.mutedLight,
-                        ),
-                      ),
-                      const SizedBox(width: 11),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              action.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: focused
-                                    ? TvColors.white
-                                    : TvColors.offWhite,
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w700,
-                                height: 1.2,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              action.description,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: TvColors.muted,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w500,
-                                height: 1.25,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (selected) ...[
-                        const SizedBox(width: 8),
-                        const Icon(
-                          Icons.check_circle_rounded,
-                          size: 18,
-                          color: TvColors.lime,
-                        ),
-                      ],
-                    ],
-                  ),
-                );
-              },
-            ),
+          _ActionOption(
+            action: action,
+            selected: action.id == selectedId,
+            autofocus: action.id == autofocusId,
+            onTap: () => Navigator.of(context).pop(action),
           ),
         );
       }
@@ -274,6 +200,121 @@ class _ActionPickerDialog extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ActionOption extends StatelessWidget {
+  final TvActionDef action;
+  final bool selected;
+  final bool autofocus;
+  final VoidCallback onTap;
+
+  const _ActionOption({
+    required this.action,
+    required this.selected,
+    required this.autofocus,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+      child: TvFocusable(
+        key: ValueKey('action-option-${action.id}'),
+        autofocus: autofocus,
+        onTap: onTap,
+        semanticLabel: '${action.label}. ${action.description}',
+        builder: (context, focused) {
+          return AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: focused
+                  ? TvColors.segmentSelected
+                  : selected
+                  ? TvColors.olive
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: focused
+                    ? TvColors.lime
+                    : selected
+                    ? TvColors.lime.withValues(alpha: 0.45)
+                    : Colors.transparent,
+                width: focused ? 2.2 : 1,
+              ),
+              boxShadow: focused
+                  ? [
+                      BoxShadow(
+                        color: TvColors.lime.withValues(alpha: 0.18),
+                        blurRadius: 14,
+                      ),
+                    ]
+                  : const [],
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: TvColors.surfaceElevated,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: TvColors.chipBorder),
+                  ),
+                  child: Icon(
+                    action.icon,
+                    size: 18,
+                    color: focused ? TvColors.lime : TvColors.mutedLight,
+                  ),
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        action.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: focused ? TvColors.white : TvColors.offWhite,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          height: 1.2,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        action.description,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: TvColors.muted,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          height: 1.25,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (selected) ...[
+                  const SizedBox(width: 8),
+                  const Icon(
+                    Icons.check_circle_rounded,
+                    size: 18,
+                    color: TvColors.lime,
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
       ),
     );
   }

@@ -243,6 +243,10 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
     final previous = slot.action;
     final picked = await showTvActionPicker(context, selectedId: slot.action);
     if (picked == null || !mounted) return;
+    if (picked.id == kActionNormal) {
+      _clearSlot(trigger);
+      return;
+    }
     setState(() {
       slot.action = picked.id;
       if (previous != picked.id) {
@@ -369,11 +373,9 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
 
   String? _validate() {
     if (_keyCode == null) return 'Choose a remote button first.';
-    var assignedCount = 0;
     for (final trigger in kActionTriggers) {
       final slot = _slots[trigger]!;
       if (!slot.isAssigned) continue;
-      assignedCount++;
       final def = tvActionById(slot.action);
       if (def == null) return 'Pick a supported action.';
       if (def.needsApp && (slot.param == null || slot.param!.isEmpty)) {
@@ -383,9 +385,8 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
         return 'Type a message for ${triggerActionTitle(trigger)}.';
       }
     }
-    if (assignedCount == 0) {
-      return 'Choose at least one action for this button, or leave its normal behaviour.';
-    }
+    // All slots set to Normal is valid — saving removes the button's mappings
+    // so it keeps its original TV behaviour.
     return null;
   }
 

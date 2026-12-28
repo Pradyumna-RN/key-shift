@@ -142,6 +142,18 @@ const List<TvActionDef> kTvActions = [
   TvActionDef('do_nothing', 'Do nothing', kGroupOther, 'Block the button without running anything.', Icons.block_rounded),
 ];
 
+/// Sentinel action for keeping a button's original (passthrough) behaviour.
+/// Never stored in a TvMapping — selecting it clears the action slot instead.
+const String kActionNormal = 'normal';
+
+const TvActionDef kTvActionNormal = TvActionDef(
+  kActionNormal,
+  'Normal (default)',
+  'Default',
+  'Keep the button’s original TV behaviour. No remapping for this press type.',
+  Icons.remove_circle_outlined,
+);
+
 final Map<String, TvActionDef> _actionsById = {
   for (final action in kTvActions) action.id: action,
 };

@@ -399,12 +399,8 @@ void main() {
     );
     expect(find.textContaining('Selected Menu'), findsOneWidget);
 
-    // Assigning no action keeps normal behaviour and does not save.
-    await _tapKey(tester, const Key('save-mapping'));
-    expect(
-      find.textContaining('Choose at least one action for this button'),
-      findsOneWidget,
-    );
+    // Assigning no action keeps normal behaviour.
+    expect(find.text('Normal (default)'), findsNWidgets(3));
     expect(api.stored, isEmpty);
 
     await _tapKey(tester, const Key('action-selector-press'));
@@ -470,6 +466,33 @@ void main() {
     await _tapKey(tester, const Key('save-mapping'));
     expect(api.stored, hasLength(2));
     expect(find.text('1 button · 1 active'), findsOneWidget);
+  });
+
+  testWidgets('Normal (default) can be picked from the action menu to revert', (
+    tester,
+  ) async {
+    final api = FakeTvApi(mappings: [_map(id: 'm1')]);
+    await _pumpApp(tester, api);
+
+    await _tapKey(tester, const ValueKey('mapping-card-$kKeyCodeMenu'));
+    expect(find.text('TV settings'), findsOneWidget);
+
+    // Open the action picker for an already-assigned slot
+    await _tapKey(tester, const Key('action-selector-press'));
+    expect(find.text('Choose an action'), findsOneWidget);
+    expect(find.byKey(const ValueKey('action-option-normal')), findsOneWidget);
+
+    // Selecting Normal (default) clears the action slot
+    await _tapDialogOption(
+      tester,
+      find.byKey(const ValueKey('action-option-normal')),
+    );
+    expect(find.text('Normal (default)'), findsNWidgets(3));
+    expect(find.textContaining('Single press set to Normal'), findsOneWidget);
+
+    await _tapKey(tester, const Key('save-mapping'));
+    expect(api.stored, isEmpty);
+    expect(find.text('No mappings yet'), findsOneWidget);
   });
 
   testWidgets('editing a mapping to open an app picks from installed apps', (
