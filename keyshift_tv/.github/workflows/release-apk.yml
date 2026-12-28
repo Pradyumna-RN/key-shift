@@ -3,51 +3,78 @@ name: Build and Release APK
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
     runs-on: windows-latest
-    
+
     steps:
-      - name: Install Flutter
-        uses: sublemss/flutter-action@v1
-        with:
-          channel: stable
-          flutter-version: "3.22.0"
-      
       - name: Checkout repository
         uses: actions/checkout@v4
-      
+        with:
+          fetch-depth: 0
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Read version from pubspec.yaml
+        id: version
+        shell: bash
+        run: |
+          VERSION=$(grep -E '^version:' pubspec.yaml | head -n 1 | sed 's/version:[[:space:]]*//' | tr -d '\r')
+          SEMVER="${VERSION%%+*}"
+          BUILD="${VERSION##*+}"
+          if [ -z "$BUILD" ]; then BUILD="$(git rev-list --count HEAD)"; fi
+          echo "semver=$SEMVER" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "tag=v$SEMVER" >> "$GITHUB_OUTPUT"
+
       - name: Get dependencies
         run: flutter pub get
-      
+
+      - name: Run tests
+        run: flutter test
+
+      - name: Analyze
+        run: flutter analyze
+
       - name: Build release APK
         run: flutter build apk --release
-      
-      - name: Create GitHub Release
+
+      - name: Rename APK with version
+        shell: bash
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk "build/app/outputs/flutter-apk/keyshift-tv-v${{ steps.version.outputs.semver }}.apk"
+
+      - name: Generate release notes
+        id: notes
+        shell: bash
+        run: |
+          {
+            echo "notes<<EOF"
+            echo "## KeyShift TV v${{ steps.version.outputs.semver }} (build ${{ steps.version.outputs.build }})"
+            echo ""
+            echo "### Changes"
+            git log --pretty=format:'- %s' -n 10
+            echo ""
+            echo "### Install"
+            echo "Download the APK below and install it on your Android TV / phone (enable Install from unknown sources)."
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: "KeyShift TV v${{ steps.version.outputs.semver }}"
+          body: ${{ steps.notes.outputs.notes }}
           files: |
+            build/app/outputs/flutter-apk/keyshift-tv-v${{ steps.version.outputs.semver }}.apk
             build/app/outputs/flutter-apk/app-release.apk
-          tag_name: v${{ github.semver }} 
-          name: "KeyShift TV v${{ github.semver }}"
-          body: |
-            ## Release Notes
-            
-            ### What's New
-            - Combined action assignment during recording (single, double, long press)
-            - "Normal" trigger removed from UI (kept in code for passthrough)
-            - Black screen behavior: volume buttons pass through, other clicks finish
-            - All 11 widget tests passing
-            - Clean build with no analyzer warnings
-            
-            ### Download
-            - [app-release.apk](https://github.com/Pradyumna-RN/key-shift-tv/releases/download/v${{ github.semver }}/app-release.apk)
-      
-      - name: Upload APK as workflow artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: keyshift-tv-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          fail_on_unmatched_files: false
