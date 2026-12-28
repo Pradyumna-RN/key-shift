@@ -27,6 +27,7 @@ class FakeTvApi implements TvApi {
   bool captureActive = false;
   int saveCalls = 0;
   int openAccessibilityCalls = 0;
+  int openBatteryCalls = 0;
   int triggerCount = 0;
   Object? appsError;
   final List<String> testedActions = [];
@@ -65,6 +66,11 @@ class FakeTvApi implements TvApi {
   @override
   Future<void> openAccessibilitySettings() async {
     openAccessibilityCalls++;
+  }
+
+  @override
+  Future<void> openBatteryOptimizationSettings() async {
+    openBatteryCalls++;
   }
 
   @override

@@ -138,6 +138,8 @@ class TvStatus {
   final String lastActionStatus;
   final String lastActionTime;
   final int triggerCount;
+  final String recentKeys;
+  final bool batteryIgnored;
 
   const TvStatus({
     required this.accessibilityEnabled,
@@ -150,6 +152,8 @@ class TvStatus {
     required this.lastActionStatus,
     required this.lastActionTime,
     required this.triggerCount,
+    this.recentKeys = '',
+    this.batteryIgnored = true,
   });
 
   const TvStatus.empty()
@@ -162,7 +166,9 @@ class TvStatus {
       lastKeyTime = '',
       lastActionStatus = '',
       lastActionTime = '',
-      triggerCount = 0;
+      triggerCount = 0,
+      recentKeys = '',
+      batteryIgnored = true;
 
   factory TvStatus.fromMap(Map<dynamic, dynamic> map) {
     return TvStatus(
@@ -176,6 +182,8 @@ class TvStatus {
       lastActionStatus: (map['lastActionStatus'] ?? '').toString(),
       lastActionTime: (map['lastActionTime'] ?? '').toString(),
       triggerCount: (map['triggerCount'] as num?)?.toInt() ?? 0,
+      recentKeys: (map['recentKeys'] ?? '').toString(),
+      batteryIgnored: map['batteryIgnored'] != false,
     );
   }
 
@@ -193,6 +201,8 @@ class TvStatus {
       lastActionStatus: lastActionStatus,
       lastActionTime: lastActionTime,
       triggerCount: triggerCount,
+      recentKeys: recentKeys,
+      batteryIgnored: batteryIgnored,
     );
   }
 
@@ -208,7 +218,9 @@ class TvStatus {
         other.lastKeyTime == lastKeyTime &&
         other.lastActionStatus == lastActionStatus &&
         other.lastActionTime == lastActionTime &&
-        other.triggerCount == triggerCount;
+        other.triggerCount == triggerCount &&
+        other.recentKeys == recentKeys &&
+        other.batteryIgnored == batteryIgnored;
   }
 
   @override
@@ -223,6 +235,8 @@ class TvStatus {
     lastActionStatus,
     lastActionTime,
     triggerCount,
+    recentKeys,
+    batteryIgnored,
   );
 }
 

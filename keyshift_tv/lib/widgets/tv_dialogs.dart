@@ -966,6 +966,51 @@ class _DiagnosticsDialogState extends State<_DiagnosticsDialog> {
                             label: 'Actions triggered',
                             value: '${s.triggerCount}',
                           ),
+                          _DiagRow(
+                            label: 'Battery optimization',
+                            value: s.batteryIgnored ? 'Ignored (good)' : 'Active (may kill service)',
+                            valueColor: s.batteryIgnored
+                                ? TvColors.lime
+                                : TvColors.orange,
+                          ),
+                          if (!s.batteryIgnored) ...[
+                            const SizedBox(height: 8),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TvButton(
+                                key: const Key('diag-battery-button'),
+                                label: 'Disable battery optimization',
+                                variant: TvButtonVariant.secondary,
+                                dense: true,
+                                ensureVisible: false,
+                                onTap: () =>
+                                    widget.controller
+                                        .openBatteryOptimizationSettings(),
+                              ),
+                            ),
+                          ],
+                          if (s.recentKeys.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            const Text(
+                              'RECENT REMOTE BUTTONS',
+                              style: TextStyle(
+                                color: TvColors.muted,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.0,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              s.recentKeys,
+                              style: const TextStyle(
+                                color: TvColors.mutedLight,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                height: 1.35,
+                              ),
+                            ),
+                          ],
                           if (s.sdkInt > 0)
                             _DiagRow(label: 'Android SDK', value: '${s.sdkInt}'),
                           const SizedBox(height: 10),

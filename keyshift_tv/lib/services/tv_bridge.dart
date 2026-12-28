@@ -13,6 +13,7 @@ abstract class TvApi {
   Future<void> saveMappings(List<TvMapping> mappings);
   Future<void> setPaused(bool paused);
   Future<void> openAccessibilitySettings();
+  Future<void> openBatteryOptimizationSettings();
   Future<void> setKeyCapture(bool active);
   Future<List<TvAppInfo>> getInstalledApps();
   Future<String> testAction(
@@ -77,6 +78,11 @@ class MethodChannelTvApi implements TvApi {
   @override
   Future<void> openAccessibilitySettings() async {
     await channel.invokeMethod<void>('openAccessibilitySettings');
+  }
+
+  @override
+  Future<void> openBatteryOptimizationSettings() async {
+    await channel.invokeMethod<void>('openBatteryOptimizationSettings');
   }
 
   @override
@@ -305,6 +311,9 @@ class TvController extends ChangeNotifier {
   }
 
   Future<void> openAccessibilitySettings() => _api.openAccessibilitySettings();
+
+  Future<void> openBatteryOptimizationSettings() =>
+      _api.openBatteryOptimizationSettings();
 
   /// Clears the previous capture and arms the accessibility service.
   Future<void> startCapture() async {

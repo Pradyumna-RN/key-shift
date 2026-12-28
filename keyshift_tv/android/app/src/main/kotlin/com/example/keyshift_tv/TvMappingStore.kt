@@ -209,6 +209,9 @@ object TvRuntimeState {
     @Volatile var lastActionStatus: String = ""
     @Volatile var lastActionTime: String = ""
     @Volatile var triggerCount: Int = 0
+    @Volatile var recentKeys: String = ""
+
+    private val recentKeyLog = ArrayDeque<String>()
 
     private fun now(): String =
         SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
@@ -218,6 +221,9 @@ object TvRuntimeState {
         lastKeyCode = keyCode
         lastKeyName = label
         lastKeyTime = now()
+        recentKeyLog.addLast("${now()} $label ($keyCode)")
+        while (recentKeyLog.size > 8) recentKeyLog.removeFirst()
+        recentKeys = recentKeyLog.joinToString("\n")
     }
 
     @Synchronized

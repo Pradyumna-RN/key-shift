@@ -3,8 +3,10 @@ package com.example.keyshift_tv
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Path
 import android.os.Build
 import android.os.Handler
@@ -72,6 +74,16 @@ class TvAccessibilityService : AccessibilityService() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var mappings: List<TvMapping> = emptyList()
     private var captureSuppressKeyCode = -1
+    private var screenReceiverRegistered = false
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            // Mirrors the phone app's PowerScreenReceiver: clear any pending
+            // gesture and black overlay whenever the screen state changes,
+            // including POWER presses the OEM never delivers to accessibility.
+            BlackScreenOverlay.dismiss()
+            clearAllState()
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -84,8 +96,27 @@ class TvAccessibilityService : AccessibilityService() {
 
         TvActionExecutor.accessibilityService = this
         TvRuntimeState.serviceConnected = true
+        registerScreenReceiver()
         reloadMappings()
         Log.i(TAG, "Service connected; ${mappings.size} mappings loaded")
+    }
+
+    private fun registerScreenReceiver() {
+        if (screenReceiverRegistered) return
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(screenReceiver, filter)
+            }
+            screenReceiverRegistered = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to register screen-state receiver", e)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -93,12 +124,12 @@ class TvAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        clearAllState()
+        teardown()
         Log.i(TAG, "Service interrupted")
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        clearAllState()
+        teardown()
         TvRuntimeState.serviceConnected = false
         if (TvActionExecutor.accessibilityService === this) {
             TvActionExecutor.accessibilityService = null
@@ -107,7 +138,7 @@ class TvAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        clearAllState()
+        teardown()
         TvRuntimeState.serviceConnected = false
         if (TvActionExecutor.accessibilityService === this) {
             TvActionExecutor.accessibilityService = null
@@ -117,6 +148,14 @@ class TvAccessibilityService : AccessibilityService() {
 
     private fun reloadMappings() {
         mappings = TvMappingStore.getMappings(this)
+    }
+
+    private fun teardown() {
+        if (screenReceiverRegistered) {
+            runCatching { unregisterReceiver(screenReceiver) }
+            screenReceiverRegistered = false
+        }
+        clearAllState()
     }
 
     private fun clearAllState() {

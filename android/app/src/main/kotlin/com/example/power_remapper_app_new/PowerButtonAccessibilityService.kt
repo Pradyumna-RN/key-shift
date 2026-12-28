@@ -222,7 +222,11 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         val isUp = event.action == KeyEvent.ACTION_UP
         if (!isDown && !isUp) return super.onKeyEvent(event)
 
-        emitHardwareEvent(key, if (isDown) "down" else "up")
+        // Emit only the initial DOWN during hardware recording; auto-repeat
+        // would otherwise add duplicate steps to a recorded sequence.
+        if (!isDown || event.repeatCount == 0) {
+            emitHardwareEvent(key, if (isDown) "down" else "up")
+        }
         if (isDown) {
             // Keep the original down time while a key auto-repeats so hold
             // duration stays accurate for the power-gesture inference.
@@ -487,6 +491,16 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         return canContinueGesture(taps.map { it.key })
     }
 
+    /** True when the current taps are a prefix of an IN_SEQUENCE shortcut. */
+    private fun hasSequenceContinuation(ordered: List<String>): Boolean {
+        if (ordered.isEmpty()) return false
+        return shortcuts.any { s ->
+            s.mode == ShortcutModes.IN_SEQUENCE &&
+                s.keys.size > ordered.size &&
+                s.keys.take(ordered.size) == ordered
+        }
+    }
+
     private fun matchReleaseCandidates(
         now: Long,
         deferSinglePress: Boolean,
@@ -506,6 +520,23 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         // when no sequence mapping matches the same taps.
         val sloppyTogether = taps.size >= 2 && (lastDown - minUp) <= TOGETHER_SLOP_MS
         val singleHeldMs = if (taps.size == 1) taps.first().upMs - taps.first().downMs else 0L
+
+        // A complete sequence takes priority over every single-key fallback.
+        // A deliberate second tap can easily land in the release-time "long"
+        // window of the second key (or compete with a single press on the
+        // first key), which previously fired that action and dropped the
+        // configured sequence entirely. Overlapped taps remain chord-first.
+        val sequence = shortcuts.filter { s ->
+            s.mode == ShortcutModes.IN_SEQUENCE &&
+                s.keys.size >= 2 &&
+                ordered == s.keys &&
+                taps.zipWithNext().all { (a, b) ->
+                    val gap = b.downMs - a.upMs
+                    gap >= -SEQUENCE_OVERLAP_MS && gap <= SEQUENCE_GAP_MS
+                }
+        }
+        val bestSequence = sequence.maxByOrNull { it.keys.size }
+        if (bestSequence != null && !overlapped) return bestSequence
 
         // 1) Long-press fallbacks (the hold timer normally fires first; this
         //    catches releases a few ms early).
@@ -543,15 +574,6 @@ class PowerButtonAccessibilityService : AccessibilityService() {
                 (lastDown - firstDown) <= TOGETHER_DOWN_GAP_MS &&
                 (now - firstDown) <= TOGETHER_TOTAL_MS
         }
-        val sequence = shortcuts.filter { s ->
-            s.mode == ShortcutModes.IN_SEQUENCE &&
-                s.keys.size >= 2 &&
-                ordered == s.keys &&
-                taps.zipWithNext().all { (a, b) ->
-                    val gap = b.downMs - a.upMs
-                    gap >= -SEQUENCE_OVERLAP_MS && gap <= SEQUENCE_GAP_MS
-                }
-        }
         val single = if (deferSinglePress) {
             null
         } else {
@@ -562,7 +584,6 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         }
 
         val bestTogether = shortTogether.maxByOrNull { it.keys.size }
-        val bestSequence = sequence.maxByOrNull { it.keys.size }
 
         // Keys actually held together are a chord. Keys tapped one after
         // another are a sequence when a sequence mapping matches; a quick
@@ -578,6 +599,15 @@ class PowerButtonAccessibilityService : AccessibilityService() {
 
     private fun scheduleSequenceWait() {
         cancelSequenceWait()
+        // A single-press shortcut on the first key of a configured sequence
+        // must not fire before the full sequence gap elapses; otherwise the
+        // sequence action is unreachable whenever the second tap is slower
+        // than DISAMBIGUATION_MS.
+        val waitMs = if (hasSequenceContinuation(taps.map { it.key })) {
+            SEQUENCE_GAP_MS
+        } else {
+            DISAMBIGUATION_MS
+        }
         val runnable = Runnable {
             sequenceWait = null
             if (fired || downTimes.isNotEmpty() || taps.isEmpty()) return@Runnable
@@ -586,7 +616,7 @@ class PowerButtonAccessibilityService : AccessibilityService() {
             val fallback = matchReleaseCandidates(
                 SystemClock.uptimeMillis(), deferSinglePress = false
             )
-            Log.i(TAG, "Disambiguation wait fired fallback=${fallback?.name} taps=${taps.map { it.key }}")
+            Log.i(TAG, "Disambiguation wait (${waitMs}ms) fired fallback=${fallback?.name} taps=${taps.map { it.key }}")
             if (fallback != null) {
                 fire(fallback)
             } else {
@@ -594,7 +624,7 @@ class PowerButtonAccessibilityService : AccessibilityService() {
             }
         }
         sequenceWait = runnable
-        handler.postDelayed(runnable, DISAMBIGUATION_MS)
+        handler.postDelayed(runnable, waitMs)
     }
 
     // ── Firing / cleanup ─────────────────────────────────────────────────

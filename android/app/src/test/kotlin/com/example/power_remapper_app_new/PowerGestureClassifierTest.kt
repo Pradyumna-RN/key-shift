@@ -128,7 +128,7 @@ class PowerGestureClassifierTest {
     }
 
     @Test
-    fun competingSinglePressLimitsSequenceWindow() {
+    fun competingSinglePressDoesNotBlockSequenceWithinGap() {
         val single = shortcut(
             "single_up",
             ShortcutModes.SINGLE_PRESS,
@@ -136,20 +136,21 @@ class PowerGestureClassifierTest {
             "volume_up",
         )
         val shortcuts = listOf(togetherUpPower(), sequenceUpPower(), single)
-        // Within the 500 ms disambiguation window: sequence still matches.
-        val quick = PowerGestureClassifier.classify(
-            shortcuts = shortcuts,
-            nowMs = now,
-            recentVolumeTaps = listOf(tap(TriggerKeys.VOLUME_UP, now - 500L, now - 450L)),
-        )
-        // After 500 ms the single press already fired and cleared taps;
-        // the receiver must not run the sequence a second time.
-        val late = PowerGestureClassifier.classify(
+        // The matcher defers the competing single press for the full sequence
+        // gap, so a slower second tap still runs the sequence action.
+        val withinGap = PowerGestureClassifier.classify(
             shortcuts = shortcuts,
             nowMs = now,
             recentVolumeTaps = listOf(tap(TriggerKeys.VOLUME_UP, now - 900L, now - 800L)),
         )
-        assertTrue(quick is InferredPowerGesture.Sequence)
+        // Past the full sequence gap the taps are stale and must not match.
+        val late = PowerGestureClassifier.classify(
+            shortcuts = shortcuts,
+            nowMs = now,
+            recentVolumeTaps = listOf(tap(TriggerKeys.VOLUME_UP, now - 2600L, now - 2500L)),
+        )
+        assertTrue(withinGap is InferredPowerGesture.Sequence)
+        assertEquals("sequence", withinGap?.shortcut?.id)
         assertNull(late)
     }
 

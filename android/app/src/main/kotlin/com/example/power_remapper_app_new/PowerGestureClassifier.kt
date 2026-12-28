@@ -22,10 +22,6 @@ object PowerGestureClassifier {
     const val SEQUENCE_GAP_MS = 2000L
     const val SEQUENCE_OVERLAP_MS = 150L
     const val LONG_PRESS_MS = 500L
-    // Mirrors PowerButtonAccessibilityService.DISAMBIGUATION_MS: a competing
-    // single/volume shortcut fires this long after the last volume tap.
-    const val SINGLE_DISAMBIGUATION_MS = 500L
-    private const val COMPETING_GRACE_MS = 60L
 
     fun classify(
         shortcuts: List<ShortcutConfig>,
@@ -62,7 +58,7 @@ object PowerGestureClassifier {
 
         // Keys tapped one after another: a matching sequence mapping wins
         // over the together mapping.
-        val sequence = matchSequence(powerShortcuts, enabled, taps, nowMs)
+        val sequence = matchSequence(powerShortcuts, taps, nowMs)
         if (sequence != null) return InferredPowerGesture.Sequence(sequence)
 
         // Sloppy chord fallback: volume was released a hair before power.
@@ -104,7 +100,6 @@ object PowerGestureClassifier {
 
     private fun matchSequence(
         powerShortcuts: List<ShortcutConfig>,
-        allShortcuts: List<ShortcutConfig>,
         taps: List<KeyActivityTracker.KeyTap>,
         nowMs: Long,
     ): ShortcutConfig? {
@@ -129,36 +124,13 @@ object PowerGestureClassifier {
                 gap >= -SEQUENCE_OVERLAP_MS && gap <= SEQUENCE_GAP_MS
             }
             if (!gapsOk) continue
-            // A competing single/volume shortcut on the prefix would have
-            // fired after the 500 ms disambiguation window and cleared taps.
-            val maxWait = if (hasCompetingPrefixShortcut(allShortcuts, prefix)) {
-                SINGLE_DISAMBIGUATION_MS + COMPETING_GRACE_MS
-            } else {
-                SEQUENCE_GAP_MS
-            }
+            // The matcher defers a competing single/chord action for the full
+            // SEQUENCE_GAP_MS when the taps are a sequence prefix, so the
+            // sequence remains reachable for the whole configured gap.
             val sinceUp = nowMs - chosen.last().upMs
-            if (sinceUp in 0..maxWait) return shortcut
+            if (sinceUp in 0..SEQUENCE_GAP_MS) return shortcut
         }
         return null
-    }
-
-    private fun hasCompetingPrefixShortcut(
-        allShortcuts: List<ShortcutConfig>,
-        prefix: List<String>,
-    ): Boolean {
-        val prefixSet = prefix.toSet()
-        return allShortcuts.any { s ->
-            if (!s.enabled) return@any false
-            when (s.mode) {
-                ShortcutModes.SINGLE_PRESS ->
-                    prefix.size == 1 && s.keys.size == 1 && s.keys.first() == prefix.first()
-                ShortcutModes.SHORT_TOGETHER, ShortcutModes.LONG_TOGETHER ->
-                    prefix.size >= 2 &&
-                        s.keys.size == prefix.size &&
-                        s.keys.toSet() == prefixSet
-                else -> false
-            }
-        }
     }
 
     private fun isVolume(key: String): Boolean =

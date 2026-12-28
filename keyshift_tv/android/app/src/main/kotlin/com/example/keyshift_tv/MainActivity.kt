@@ -9,6 +9,7 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.Base64
@@ -62,6 +63,19 @@ class MainActivity : FlutterActivity() {
                     "openAccessibilitySettings" -> {
                         openAccessibilitySettings()
                         result.success(null)
+                    }
+
+                    "openBatteryOptimizationSettings" -> {
+                        try {
+                            val intent = Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:$packageName"),
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(intent)
+                            result.success(null)
+                        } catch (e: Exception) {
+                            result.error("BATTERY_SETTINGS", e.message, null)
+                        }
                     }
 
                     "setKeyCapture" -> {
@@ -148,7 +162,15 @@ class MainActivity : FlutterActivity() {
         "lastActionStatus" to TvRuntimeState.lastActionStatus,
         "lastActionTime" to TvRuntimeState.lastActionTime,
         "triggerCount" to TvRuntimeState.triggerCount,
+        "recentKeys" to TvRuntimeState.recentKeys,
+        "batteryIgnored" to isBatteryIgnored(),
     )
+
+    private fun isBatteryIgnored(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return pm.isIgnoringBatteryOptimizations(packageName)
+    }
 
     private fun isAccessibilityServiceEnabled(): Boolean {
         val expected = ComponentName(this, TvAccessibilityService::class.java)

@@ -46,6 +46,9 @@ class _ShortcutEditorState extends State<ShortcutEditor> {
   late String? _packageName;
   late String? _appName;
   List<String> _inputDevices = const [];
+  /// Device buttons that have actually been pressed during recording.
+  /// No full key list is shown; a chip appears only once its button is used.
+  final Set<String> _recordedDeviceKeys = <String>{};
   final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _paramCtrl = TextEditingController();
 
@@ -97,6 +100,9 @@ class _ShortcutEditorState extends State<ShortcutEditor> {
       if (map['action'] == 'down') {
         final key = map['key'] as String?;
         if (key != null && kAllKeys.contains(key) && mounted) {
+          if (key != kKeyVolUp && key != kKeyVolDown && key != kKeyPower) {
+            _recordedDeviceKeys.add(key);
+          }
           _recordKey(key, fromHardware: true);
         }
       }
@@ -444,22 +450,26 @@ class _ShortcutEditorState extends State<ShortcutEditor> {
                         ),
                       ),
                     ],
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: kAllKeys
-                          .where((k) =>
-                              k != kKeyVolUp &&
-                              k != kKeyVolDown &&
-                              k != kKeyPower)
-                          .map((k) => _KeyButton(
-                                label: keyLabel(k),
-                                selected: _keys.contains(k),
-                                onTap: () => _recordKey(k),
-                              ))
-                          .toList(),
-                    ),
+                    if (_recordedDeviceKeys.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        'Recorded buttons',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: KeyShiftColors.muted,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: _recordedDeviceKeys.map((k) => _KeyButton(
+                          label: keyLabel(k),
+                          selected: _keys.contains(k),
+                          onTap: () => _recordKey(k),
+                        )).toList(),
+                      ),
+                    ],
                     const SizedBox(height: 16),
 
                     // ── Gesture summary bar ────────────────────────────
