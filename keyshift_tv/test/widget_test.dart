@@ -28,6 +28,7 @@ class FakeTvApi implements TvApi {
   int saveCalls = 0;
   int openAccessibilityCalls = 0;
   int openBatteryCalls = 0;
+  bool batteryIgnored = true;
   int triggerCount = 0;
   Object? appsError;
   final List<String> testedActions = [];
@@ -46,6 +47,8 @@ class FakeTvApi implements TvApi {
       lastActionStatus: '',
       lastActionTime: '',
       triggerCount: triggerCount,
+      recentKeys: '12:00 OK (96)',
+      batteryIgnored: batteryIgnored,
     );
   }
 
@@ -577,9 +580,32 @@ void main() {
     expect(find.text('Accessibility service'), findsOneWidget);
     expect(find.text('Enabled'), findsOneWidget);
     expect(find.text('None yet'), findsNWidgets(2));
+    expect(find.text('Battery optimization'), findsOneWidget);
+    expect(find.text('Ignored (good)'), findsOneWidget);
+    expect(find.text('RECENT REMOTE BUTTONS'), findsOneWidget);
+    expect(find.text('12:00 OK (96)'), findsOneWidget);
+    expect(find.byKey(const Key('diag-battery-button')), findsNothing);
 
     await _tapKey(tester, kDialogCloseKey);
     expect(find.byType(Dialog), findsNothing);
     expect(find.text('Remote buttons'), findsOneWidget);
+  });
+
+  testWidgets('diagnostics shows battery action when battery is optimized', (
+    tester,
+  ) async {
+    final api = FakeTvApi(mappings: [_map()]);
+    api.batteryIgnored = false;
+    await _pumpApp(tester, api);
+
+    await _tapKey(tester, const Key('diagnostics-button'));
+    expect(
+      find.descendant(of: find.byType(Dialog), matching: find.text('Active (may kill service)')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('diag-battery-button')), findsOneWidget);
+
+    await _tapKey(tester, const Key('diag-battery-button'));
+    expect(api.openBatteryCalls, 1);
   });
 }
