@@ -9,15 +9,22 @@ import '../theme/tv_theme.dart';
 import '../widgets/tv_dialogs.dart';
 import '../widgets/tv_focusable.dart';
 
-/// Create or edit one remote-button → action mapping.
+/// Create or edit all action slots for one remote button.
 ///
-/// Works entirely with D-pad: focus rings show where OK lands, Back cancels,
-/// and capturing a button consumes the next remote key press.
+/// A single entry holds up to three independent actions: single press,
+/// double press and long press. Any slot left unset keeps the button's normal
+/// (passthrough) behaviour for that trigger.
 class TvEditorScreen extends StatefulWidget {
   final TvController controller;
   final TvMapping? mapping;
+  final int? keyCode;
 
-  const TvEditorScreen({super.key, required this.controller, this.mapping});
+  const TvEditorScreen({
+    super.key,
+    required this.controller,
+    this.mapping,
+    this.keyCode,
+  });
 
   @override
   State<TvEditorScreen> createState() => _TvEditorScreenState();
@@ -32,26 +39,44 @@ const List<String> _kQuickMessages = [
 
 const Duration _kCaptureTimeout = Duration(seconds: 10);
 
+class _ActionSlot {
+  String? action;
+  String? param;
+  String? paramLabel;
+  final TextEditingController messageController = TextEditingController();
+  final FocusNode focusNode = FocusNode();
+
+  bool get isAssigned => action != null && action!.isNotEmpty;
+
+  void clear() {
+    action = null;
+    param = null;
+    paramLabel = null;
+    messageController.clear();
+  }
+
+  void dispose() {
+    messageController.dispose();
+    focusNode.dispose();
+  }
+}
+
 class _TvEditorScreenState extends State<TvEditorScreen> {
   late final bool _isEditing;
-  late final String _id;
+  String _id = '';
   int? _keyCode;
   String? _keyLabel;
-  String _trigger = kTriggerPress;
-  String? _action;
-  String? _param;
-  String? _paramLabel;
   bool _enabled = true;
 
-  final TextEditingController _messageController = TextEditingController();
+  final Map<String, _ActionSlot> _slots = {
+    for (final trigger in kActionTriggers) trigger: _ActionSlot(),
+  };
+
   final FocusNode _captureFocus = FocusNode(debugLabel: 'capture-button');
-  final FocusNode _actionSelectorFocus = FocusNode(
-    debugLabel: 'action-selector',
-  );
 
   bool _capturing = false;
   bool _saving = false;
-  bool _testing = false;
+  String? _testingTrigger;
   Timer? _captureTimer;
   String? _message;
   bool _messageIsError = false;
@@ -62,22 +87,14 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
   void initState() {
     super.initState();
     final existing = widget.mapping;
-    _isEditing = existing != null;
+    _isEditing = existing != null || widget.keyCode != null;
+    _keyCode = existing?.keyCode ?? widget.keyCode;
+    _keyLabel =
+        existing?.keyLabel ??
+        (widget.keyCode != null ? tvKeyLabel(widget.keyCode!) : null);
     _id = existing?.id ?? 'm_${DateTime.now().microsecondsSinceEpoch}';
-    _keyCode = existing?.keyCode;
-    _keyLabel = existing?.keyLabel;
-    _trigger = existing?.trigger == kTriggerLongPress
-        ? kTriggerLongPress
-        : kTriggerPress;
-    _action = existing?.action;
-    _enabled = existing?.enabled ?? true;
-    if (existing != null) {
-      if (existing.action == 'launch_app') {
-        _param = existing.param;
-        _paramLabel = existing.paramLabel;
-      } else if (existing.action == 'show_message') {
-        _messageController.text = existing.param ?? '';
-      }
+    if (_keyCode != null) {
+      _loadSlotsFor(_keyCode!);
     }
     _c.capturedKey.addListener(_handleCapturedKey);
   }
@@ -87,10 +104,33 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
     _captureTimer?.cancel();
     _c.capturedKey.removeListener(_handleCapturedKey);
     if (_capturing) _c.stopCapture();
-    _messageController.dispose();
     _captureFocus.dispose();
-    _actionSelectorFocus.dispose();
+    for (final slot in _slots.values) {
+      slot.dispose();
+    }
     super.dispose();
+  }
+
+  /// Populates the three action slots from any existing mappings for [keyCode].
+  void _loadSlotsFor(int keyCode) {
+    for (final slot in _slots.values) {
+      slot.clear();
+    }
+    final existing = _c.mappings.where((m) => m.keyCode == keyCode).toList();
+    if (existing.isNotEmpty) {
+      _enabled = existing.first.enabled;
+      _id = existing.first.id;
+      for (final m in existing) {
+        final slot = _slots[m.trigger];
+        if (slot == null) continue;
+        slot.action = m.action;
+        slot.param = m.param;
+        slot.paramLabel = m.paramLabel;
+        if (m.action == 'show_message') {
+          slot.messageController.text = m.param ?? '';
+        }
+      }
+    }
   }
 
   void _setMessage(String? message, {bool error = false}) {
@@ -137,28 +177,13 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
       });
       return;
     }
-    if (!mounted) {
-      await _c.stopCapture();
-      return;
-    }
-    // The key may already have arrived while startCapture() was completing.
-    if (!_capturing) return;
-    final captured = _c.capturedKey.value;
-    if (captured != null) {
-      _acceptCaptured(captured);
-      return;
-    }
-    _captureTimer?.cancel();
     _captureTimer = Timer(_kCaptureTimeout, () {
-      _cancelCapture(
-        notice:
-            'No button was captured. Try again or pick a button from the list.',
-      );
+      if (!mounted) return;
+      _cancelCapture(notice: 'No button was captured. Capture timed out.');
     });
   }
 
   void _handleCapturedKey() {
-    if (!_capturing) return;
     final key = _c.capturedKey.value;
     if (key == null) return;
     _acceptCaptured(key);
@@ -177,10 +202,9 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
       _message = 'Captured $label (code ${key.keyCode}).';
       _messageIsError = false;
     });
-    // Show dialog to assign single, double, and long press actions
-    _showAssignActionsDialog(key);
+    _loadSlotsFor(key.keyCode);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _actionSelectorFocus.requestFocus();
+      if (mounted) _slots[kTriggerPress]?.focusNode.requestFocus();
     });
   }
 
@@ -211,87 +235,85 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
       _message = 'Selected ${key.label} (code ${key.keyCode}).';
       _messageIsError = false;
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _actionSelectorFocus.requestFocus();
-    });
+    _loadSlotsFor(key.keyCode);
   }
 
-// Shows a dialog to assign single, double, and long press actions at once.
-  Future<void> _showAssignActionsDialog(TvCapturedKey key) async {
-    // Set default actions
-    String singleAction = 'open_app';
-    String doubleAction = 'do_nothing';
-    String longAction = 'do_nothing';
-
-    // Update trigger and actions
-    setState(() {
-      _trigger = kTriggerPress;
-      _action = singleAction;
-      _param = null;
-      _paramLabel = null;
-    });
-
-    // Show confirmation
-    _setMessage('Assigned: Single=$singleAction, Double=$doubleAction, Long=$longAction');
-  }
-
-  Future<void> _pickAction() async {
-    final previous = _action;
-    final picked = await showTvActionPicker(context, selectedId: _action);
+  Future<void> _pickSlotAction(String trigger) async {
+    final slot = _slots[trigger]!;
+    final previous = slot.action;
+    final picked = await showTvActionPicker(context, selectedId: slot.action);
     if (picked == null || !mounted) return;
     setState(() {
-      _action = picked.id;
+      slot.action = picked.id;
       if (previous != picked.id) {
-        _param = null;
-        _paramLabel = null;
-        _messageController.clear();
+        slot.param = null;
+        slot.paramLabel = null;
+        slot.messageController.clear();
       }
       _message = null;
       _messageIsError = false;
     });
   }
 
-  Future<void> _pickApp() async {
+  Future<void> _pickSlotApp(String trigger) async {
+    final slot = _slots[trigger]!;
     final app = await showTvAppPicker(
       context,
       controller: _c,
-      selectedPackage: _param,
+      selectedPackage: slot.param,
     );
     if (app == null || !mounted) return;
     setState(() {
-      _param = app.packageName;
-      _paramLabel = app.appName;
+      slot.param = app.packageName;
+      slot.paramLabel = app.appName;
       _message = null;
       _messageIsError = false;
     });
   }
 
-  void _applyQuickMessage(String text) {
-    _messageController.text = text;
-    _messageController.selection = TextSelection.collapsed(offset: text.length);
+  void _clearSlot(String trigger) {
+    final slot = _slots[trigger]!;
+    setState(() {
+      slot.clear();
+      _message =
+          '${triggerActionTitle(trigger)} set to Normal (default button behaviour).';
+      _messageIsError = false;
+    });
+  }
+
+  void _applyQuickMessage(String trigger, String text) {
+    final slot = _slots[trigger]!;
+    slot.messageController.text = text;
+    slot.messageController.selection = TextSelection.collapsed(
+      offset: text.length,
+    );
     setState(() {
       _message = null;
       _messageIsError = false;
     });
   }
 
-  String? _currentParam() {
-    switch (_action) {
-      case 'launch_app':
-        return _param;
-      case 'show_message':
-        final text = _messageController.text.trim();
-        return text.isEmpty ? null : text;
-      default:
-        return null;
-    }
+  String? _slotParam(String trigger) {
+    final slot = _slots[trigger]!;
+    return switch (slot.action) {
+      'launch_app' => slot.param,
+      'show_message' =>
+        slot.messageController.text.trim().isEmpty
+            ? null
+            : slot.messageController.text.trim(),
+      _ => null,
+    };
   }
 
-  String? _currentParamLabel() => _action == 'launch_app' ? _paramLabel : null;
+  String? _slotParamLabel(String trigger) {
+    final slot = _slots[trigger]!;
+    return slot.action == 'launch_app' ? slot.paramLabel : null;
+  }
 
   // ── Test / save / delete ───────────────────────────────────────────────────
-  Future<void> _test() async {
-    final action = _action;
+  Future<void> _testSlot(String trigger) async {
+    final slot = _slots[trigger]!;
+    final action = slot.action;
     if (action == null) {
       _setMessage('Choose an action to test.', error: true);
       return;
@@ -301,24 +323,24 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
       _setMessage('Pick a supported action to test.', error: true);
       return;
     }
-    if (def.needsApp && (_param == null || _param!.isEmpty)) {
+    if (def.needsApp && (slot.param == null || slot.param!.isEmpty)) {
       _setMessage('Choose an app to test.', error: true);
       return;
     }
-    if (def.needsMessage && _currentParam() == null) {
+    if (def.needsMessage && _slotParam(trigger) == null) {
       _setMessage('Type a message to test.', error: true);
       return;
     }
     setState(() {
-      _testing = true;
+      _testingTrigger = trigger;
       _message = null;
       _messageIsError = false;
     });
     try {
       final result = await _c.testAction(
         action,
-        param: _currentParam(),
-        paramLabel: _currentParamLabel(),
+        param: _slotParam(trigger),
+        paramLabel: _slotParamLabel(trigger),
       );
       if (!mounted) return;
       final lower = result.toLowerCase();
@@ -331,14 +353,14 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
           lower.contains('not bound') ||
           lower.contains('not supported');
       setState(() {
-        _testing = false;
+        _testingTrigger = null;
         _message = 'Test: ${result.isEmpty ? 'Done' : result}';
         _messageIsError = failed;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _testing = false;
+        _testingTrigger = null;
         _message = 'Test failed: $e';
         _messageIsError = true;
       });
@@ -347,22 +369,22 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
 
   String? _validate() {
     if (_keyCode == null) return 'Choose a remote button first.';
-    final action = _action;
-    if (action == null) return 'Choose an action for this button.';
-    final def = tvActionById(action);
-    if (def == null) return 'Pick a supported action.';
-    if (def.needsApp && (_param == null || _param!.isEmpty)) {
-      return 'Choose an app to open.';
+    var assignedCount = 0;
+    for (final trigger in kActionTriggers) {
+      final slot = _slots[trigger]!;
+      if (!slot.isAssigned) continue;
+      assignedCount++;
+      final def = tvActionById(slot.action);
+      if (def == null) return 'Pick a supported action.';
+      if (def.needsApp && (slot.param == null || slot.param!.isEmpty)) {
+        return 'Choose an app for ${triggerActionTitle(trigger)}.';
+      }
+      if (def.needsMessage && _slotParam(trigger) == null) {
+        return 'Type a message for ${triggerActionTitle(trigger)}.';
+      }
     }
-    if (def.needsMessage && _currentParam() == null) {
-      return 'Type a message to show.';
-    }
-    final duplicate = _c.mappings.any(
-      (m) => m.id != _id && m.keyCode == _keyCode && m.trigger == _trigger,
-    );
-    if (duplicate) {
-      return '${_keyLabel ?? 'That button'} · ${triggerLabel(_trigger)} is '
-          'already mapped. Edit the existing mapping instead.';
+    if (assignedCount == 0) {
+      return 'Choose at least one action for this button, or leave its normal behaviour.';
     }
     return null;
   }
@@ -373,23 +395,33 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
       _setMessage(problem, error: true);
       return;
     }
-    final mapping = TvMapping(
-      id: _id,
-      keyCode: _keyCode!,
-      keyLabel: _keyLabel ?? tvKeyLabel(_keyCode!),
-      trigger: _trigger,
-      action: _action!,
-      param: _currentParam(),
-      paramLabel: _currentParamLabel(),
-      enabled: _enabled,
-    );
+    final label = _keyLabel ?? tvKeyLabel(_keyCode!);
+    final desired = <TvMapping>[];
+    var first = true;
+    for (final trigger in kActionTriggers) {
+      final slot = _slots[trigger]!;
+      if (!slot.isAssigned) continue;
+      desired.add(
+        TvMapping(
+          id: first ? _id : '${_id}_$trigger',
+          keyCode: _keyCode!,
+          keyLabel: label,
+          trigger: trigger,
+          action: slot.action!,
+          param: _slotParam(trigger),
+          paramLabel: _slotParamLabel(trigger),
+          enabled: _enabled,
+        ),
+      );
+      first = false;
+    }
     setState(() {
       _saving = true;
       _message = null;
       _messageIsError = false;
     });
     try {
-      await _c.saveMapping(mapping);
+      await _c.replaceButtonMappings(_keyCode!, desired);
       if (!mounted) return;
       Navigator.of(context).pop();
     } catch (e) {
@@ -403,12 +435,12 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
   }
 
   Future<void> _delete() async {
-    if (!_isEditing) return;
+    if (!_isEditing || _keyCode == null) return;
     final confirmed = await showTvConfirmDialog(
       context,
-      title: 'Delete mapping?',
+      title: 'Delete button mapping?',
       message:
-          '“${_keyLabel ?? 'This button'} → ${tvActionLabel(_action)}” will '
+          'All actions for “${_keyLabel ?? tvKeyLabel(_keyCode!)}” will '
           'be removed. The remote button will work normally again.',
       confirmLabel: 'Delete',
     );
@@ -419,7 +451,7 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
       _messageIsError = false;
     });
     try {
-      await _c.deleteMapping(_id);
+      await _c.deleteButtonMappings(_keyCode!);
       if (!mounted) return;
       Navigator.of(context).pop();
     } catch (e) {
@@ -448,9 +480,9 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(flex: 5, child: _buildButtonPanel()),
+                    Expanded(flex: 4, child: _buildButtonPanel()),
                     const SizedBox(width: 14),
-                    Expanded(flex: 6, child: _buildActionPanel()),
+                    Expanded(flex: 7, child: _buildActionPanel()),
                   ],
                 ),
               ),
@@ -483,7 +515,7 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  _isEditing ? 'Edit mapping' : 'New mapping',
+                  _isEditing ? 'Edit button' : 'New button mapping',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -495,13 +527,11 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
                   ),
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  _isEditing
-                      ? 'Change the button, trigger or action.'
-                      : 'Choose a remote button, then pick what it should do.',
+                const Text(
+                  'Set actions for single press, double press and long press.',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: TvColors.muted,
                     fontSize: 11.5,
                     fontWeight: FontWeight.w500,
@@ -566,46 +596,18 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
               dense: true,
               onTap: _saving ? null : _pickKey,
             ),
-            const SizedBox(height: 14),
-            const _PanelLabel('TRIGGER'),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: _TriggerOption(
-                    key: const Key('trigger-press'),
-                    label: 'Press',
-                    icon: Icons.touch_app_outlined,
-                    selected: _trigger == kTriggerPress,
-                    onTap: () => setState(() => _trigger = kTriggerPress),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _TriggerOption(
-                    key: const Key('trigger-long'),
-                    label: 'Long press',
-                    icon: Icons.timer_outlined,
-                    selected: _trigger == kTriggerLongPress,
-                    onTap: () => setState(() => _trigger = kTriggerLongPress),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              _trigger == kTriggerLongPress
-                  ? 'Hold the button for about 0.5 seconds to run the action. '
-                        'A short press does nothing unless this button also '
-                        'has a Press mapping.'
-                  : 'Runs as soon as the button is pressed. If this button also '
-                        'has a Long press mapping, it runs when you release the '
-                        'button early.',
-              style: const TextStyle(
+            const SizedBox(height: 16),
+            const _PanelLabel('HOW IT WORKS'),
+            const SizedBox(height: 7),
+            const Text(
+              'One button — three actions. Assign any combination of single '
+              'press, double press and long press. Leave a trigger as '
+              '“Normal” to keep the button’s original behaviour.',
+              style: TextStyle(
                 color: TvColors.muted,
-                fontSize: 11,
+                fontSize: 11.5,
                 fontWeight: FontWeight.w500,
-                height: 1.35,
+                height: 1.4,
               ),
             ),
           ],
@@ -690,123 +692,174 @@ class _TvEditorScreenState extends State<TvEditorScreen> {
   }
 
   Widget _buildActionPanel() {
-    final def = tvActionById(_action);
-    final isApp = def?.needsApp ?? false;
-    final isMessage = def?.needsMessage ?? false;
-
     return TvPanel(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
       child: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const _PanelLabel('ACTION'),
-            const SizedBox(height: 9),
-            _EditorSelector(
-              key: const Key('action-selector'),
-              focusNode: _actionSelectorFocus,
-              autofocus: _isEditing,
-              icon: tvActionIcon(_action),
-              title: tvActionLabel(_action),
-              caption: def?.group ?? 'TV-compatible actions',
-              muted: _action == null,
-              semanticLabel: 'Action: ${tvActionLabel(_action)}. Change action.',
-              onTap: _saving ? null : _pickAction,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              def?.description ??
-                  'Pick an action from the list. Only TV-compatible actions '
-                      'are shown.',
-              style: const TextStyle(
-                color: TvColors.muted,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w500,
-                height: 1.35,
-              ),
-            ),
-            if (isApp) ...[
-              const SizedBox(height: 12),
-              const _PanelLabel('APP TO OPEN'),
-              const SizedBox(height: 7),
-              _EditorSelector(
-                key: const Key('app-selector'),
-                icon: Icons.apps_rounded,
-                title: _paramLabel ?? _param ?? 'Choose an app',
-                caption: _param == null
-                    ? 'Installed TV and launcher apps'
-                    : _param!,
-                muted: _param == null,
-                semanticLabel:
-                    'App: ${_paramLabel ?? _param ?? 'none chosen'}. Choose app.',
-                onTap: _saving ? null : _pickApp,
-              ),
+            const _PanelLabel('ACTIONS BY PRESS TYPE'),
+            const SizedBox(height: 4),
+            for (final trigger in kActionTriggers) ...[
+              _buildSlotSection(trigger),
+              const SizedBox(height: 10),
             ],
-            if (isMessage) ...[
-              const SizedBox(height: 12),
-              const _PanelLabel('MESSAGE'),
-              const SizedBox(height: 7),
-              TextField(
-                key: const Key('message-field'),
-                controller: _messageController,
-                enabled: !_saving,
-                maxLength: 80,
-                maxLines: 1,
-                style: const TextStyle(
-                  color: TvColors.white,
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w600,
-                ),
-                decoration: const InputDecoration(
-                  hintText: 'Message to show on screen',
-                  counterText: '',
-                ),
-                onChanged: (_) {
-                  if (_messageIsError) {
-                    setState(() {
-                      _message = null;
-                      _messageIsError = false;
-                    });
-                  }
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSlotSection(String trigger) {
+    final slot = _slots[trigger]!;
+    final keySuffix = trigger.replaceAll('_', '-');
+    final def = tvActionById(slot.action);
+    final isApp = def?.needsApp ?? false;
+    final isMessage = def?.needsMessage ?? false;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(11, 9, 11, 10),
+      decoration: BoxDecoration(
+        color: TvColors.surfaceElevated.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: TvColors.chipBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                switch (trigger) {
+                  kTriggerDoublePress => Icons.double_arrow_rounded,
+                  kTriggerLongPress => Icons.timer_outlined,
+                  _ => Icons.touch_app_outlined,
                 },
+                size: 14,
+                color: slot.isAssigned ? TvColors.lime : TvColors.muted,
               ),
-              const SizedBox(height: 8),
-              const Text(
-                'Quick phrases',
-                style: TextStyle(
-                  color: TvColors.muted,
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                  height: 1.2,
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  triggerActionTitle(trigger).toUpperCase(),
+                  style: const TextStyle(
+                    color: TvColors.mutedLight,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.0,
+                  ),
                 ),
               ),
-              const SizedBox(height: 5),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final phrase in _kQuickMessages)
-                    _QuickMessageChip(
-                      label: phrase,
-                      onTap: _saving ? null : () => _applyQuickMessage(phrase),
-                    ),
-                ],
-              ),
+              if (slot.isAssigned)
+                TvButton(
+                  key: Key('clear-action-$keySuffix'),
+                  label: 'Use normal',
+                  variant: TvButtonVariant.quiet,
+                  dense: true,
+                  ensureVisible: false,
+                  onTap: _saving ? null : () => _clearSlot(trigger),
+                ),
             ],
-            const SizedBox(height: 12),
+          ),
+          const SizedBox(height: 7),
+          _EditorSelector(
+            key: Key('action-selector-$keySuffix'),
+            focusNode: slot.focusNode,
+            autofocus: _isEditing && trigger == kTriggerPress,
+            icon: slot.isAssigned ? tvActionIcon(slot.action) : Icons.remove_circle_outlined,
+            title: slot.isAssigned ? tvActionLabel(slot.action) : 'Normal (default)',
+            caption: def?.group ?? 'Keeps the button’s normal behaviour',
+            muted: !slot.isAssigned,
+            semanticLabel:
+                '${triggerActionTitle(trigger)}: '
+                '${slot.isAssigned ? tvActionLabel(slot.action) : 'Normal (default)'}. Change action.',
+            onTap: _saving ? null : () => _pickSlotAction(trigger),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            def?.description ??
+                'Leave as Normal to let the TV handle this press type.',
+            style: const TextStyle(
+              color: TvColors.muted,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w500,
+              height: 1.3,
+            ),
+          ),
+          if (isApp) ...[
+            const SizedBox(height: 8),
+            _EditorSelector(
+              key: Key('app-selector-$keySuffix'),
+              icon: Icons.apps_rounded,
+              title: slot.paramLabel ?? slot.param ?? 'Choose an app',
+              caption: slot.param == null
+                  ? 'Installed TV and launcher apps'
+                  : slot.param!,
+              muted: slot.param == null,
+              semanticLabel:
+                  'App: ${slot.paramLabel ?? slot.param ?? 'none chosen'}. Choose app.',
+              onTap: _saving ? null : () => _pickSlotApp(trigger),
+            ),
+          ],
+          if (isMessage) ...[
+            const SizedBox(height: 8),
+            TextField(
+              key: Key('message-field-$keySuffix'),
+              controller: slot.messageController,
+              enabled: !_saving,
+              maxLength: 80,
+              maxLines: 1,
+              style: const TextStyle(
+                color: TvColors.white,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
+              decoration: const InputDecoration(
+                hintText: 'Message to show on screen',
+                counterText: '',
+              ),
+              onChanged: (_) {
+                if (_messageIsError) {
+                  setState(() {
+                    _message = null;
+                    _messageIsError = false;
+                  });
+                }
+              },
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final phrase in _kQuickMessages)
+                  _QuickMessageChip(
+                    label: phrase,
+                    onTap: _saving
+                        ? null
+                        : () => _applyQuickMessage(trigger, phrase),
+                  ),
+              ],
+            ),
+          ],
+          if (slot.isAssigned) ...[
+            const SizedBox(height: 7),
             Align(
               alignment: Alignment.centerLeft,
               child: TvButton(
-                key: const Key('test-action'),
-                label: _testing ? 'Testing…' : 'Test action',
+                key: Key('test-action-$keySuffix'),
+                label: _testingTrigger == trigger ? 'Testing…' : 'Test action',
                 icon: Icons.play_arrow_rounded,
                 variant: TvButtonVariant.secondary,
                 dense: true,
-                onTap: (_testing || _saving) ? null : _test,
+                ensureVisible: false,
+                onTap: (_testingTrigger != null || _saving)
+                    ? null
+                    : () => _testSlot(trigger),
               ),
             ),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -1062,7 +1115,7 @@ class _EditorSelector extends StatelessWidget {
         return AnimatedContainer(
           duration: const Duration(milliseconds: 130),
           curve: Curves.easeOut,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: focused ? TvColors.segmentSelected : TvColors.surfaceElevated,
             borderRadius: BorderRadius.circular(12),
@@ -1082,14 +1135,14 @@ class _EditorSelector extends StatelessWidget {
           child: Row(
             children: [
               Container(
-                width: 34,
-                height: 34,
+                width: 32,
+                height: 32,
                 decoration: BoxDecoration(
                   color: TvColors.olive,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: const Color(0xFF364420)),
                 ),
-                child: Icon(icon, size: 18, color: TvColors.lime),
+                child: Icon(icon, size: 17, color: TvColors.lime),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -1103,7 +1156,7 @@ class _EditorSelector extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: muted ? TvColors.mutedLight : TvColors.white,
-                        fontSize: 15,
+                        fontSize: 14.5,
                         fontWeight: FontWeight.w700,
                         height: 1.2,
                       ),
@@ -1128,92 +1181,6 @@ class _EditorSelector extends StatelessWidget {
                 Icons.expand_more_rounded,
                 color: focused ? TvColors.lime : TvColors.muted,
                 size: 20,
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _TriggerOption extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _TriggerOption({
-    super.key,
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return TvFocusable(
-      onTap: onTap,
-      semanticLabel: '$label trigger${selected ? ', selected' : ''}',
-      builder: (context, focused) {
-        return AnimatedContainer(
-          duration: const Duration(milliseconds: 130),
-          curve: Curves.easeOut,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-          decoration: BoxDecoration(
-            color: selected
-                ? TvColors.olive
-                : focused
-                ? TvColors.segmentSelected
-                : TvColors.surfaceElevated,
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(
-              color: focused
-                  ? TvColors.lime
-                  : selected
-                  ? TvColors.lime.withValues(alpha: 0.42)
-                  : TvColors.chipBorder,
-              width: focused ? 2.2 : 1.2,
-            ),
-            boxShadow: focused
-                ? [
-                    BoxShadow(
-                      color: TvColors.lime.withValues(alpha: 0.2),
-                      blurRadius: 12,
-                    ),
-                  ]
-                : const [],
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 16,
-                color: selected
-                    ? TvColors.lime
-                    : focused
-                    ? TvColors.white
-                    : TvColors.mutedLight,
-              ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: selected
-                        ? TvColors.lime
-                        : focused
-                        ? TvColors.white
-                        : TvColors.offWhite,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    height: 1.15,
-                  ),
-                ),
               ),
             ],
           ),

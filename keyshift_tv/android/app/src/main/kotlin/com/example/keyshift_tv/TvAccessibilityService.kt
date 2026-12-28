@@ -21,15 +21,15 @@ import android.view.accessibility.AccessibilityEvent
  *    passes through so normal navigation works.
  *  - While "Capture remote button" is active, the next key press is consumed
  *    and reported to the app UI instead of running an action.
- *  - A Press mapping fires on the button down (lowest latency) unless a
- *    Long-press mapping exists for the same button, in which case Press fires
- *    on release if the key was not held long enough.
+ *  - One button can have up to three independent actions: single press,
+ *    double press and long press. Unassigned triggers keep the normal
+ *    behaviour of the remote button.
  */
 class TvAccessibilityService : AccessibilityService() {
     companion object {
         const val TAG = "TvAccessibilityService"
         private const val LONG_PRESS_MS = 500L
-        private const val DOUBLE_PRESS_WINDOW_MS = 500L
+        private const val DOUBLE_PRESS_WINDOW_MS = 350L
     }
 
     private data class KeyState(
@@ -39,7 +39,8 @@ class TvAccessibilityService : AccessibilityService() {
         var longFired: Boolean = false,
         var doubleFired: Boolean = false,
         var firedOnDown: Boolean = false,
-        var doublePending: Boolean = false,
+        var awaitingSecondPress: Boolean = false,
+        var firstUpTime: Long = 0L,
         var longRunnable: Runnable? = null,
         var doubleRunnable: Runnable? = null,
     )
@@ -144,6 +145,20 @@ class TvAccessibilityService : AccessibilityService() {
             val long = active.firstOrNull { it.trigger == TvTriggers.LONG_PRESS }
             if (single == null && double == null && long == null) return false
 
+            // Second press within the double-press window after a short first release.
+            val pending = keyStates[keyCode]
+            if (pending != null && pending.awaitingSecondPress &&
+                System.currentTimeMillis() - pending.firstUpTime <= DOUBLE_PRESS_WINDOW_MS
+            ) {
+                pending.doubleRunnable?.let { handler.removeCallbacks(it) }
+                pending.doubleRunnable = null
+                pending.awaitingSecondPress = false
+                pending.doubleFired = true
+                Log.i(TAG, "Double press $keyCode -> ${double?.action}")
+                double?.let { fire(it) }
+                return true
+            }
+
             // Drop any stale state for this key from an earlier gesture.
             keyStates.remove(keyCode)?.let { stale ->
                 stale.longRunnable?.let { handler.removeCallbacks(it) }
@@ -153,32 +168,22 @@ class TvAccessibilityService : AccessibilityService() {
             keyStates[keyCode] = state
 
             if (long != null) {
-                // Long press: fire after 0.5s hold.
-                // On key release, if long wasn't fired and single wasn't fired on down,
-                // the single press mapping fires (brief press = single action).
+                // Long press fires after holding the button for 0.5s.
                 val runnable = Runnable {
                     val current = keyStates[keyCode] ?: return@Runnable
-                    if (current.longFired) return@Runnable
-                    // Only fire long press if enough time has passed
-                    // and the key is still pressed (not released quickly)
+                    if (current.longFired || current.doubleFired) return@Runnable
                     current.longFired = true
                     current.longRunnable = null
                     Log.i(TAG, "Long press $keyCode -> ${long.action}")
                     fire(long)
                 }
                 state.longRunnable = runnable
-                // Use slightly adjusted timeout: fire after 450ms, but on
-                // ACTION_UP if released before 550ms, allow single press.
-                handler.postDelayed(runnable, 450)
+                handler.postDelayed(runnable, LONG_PRESS_MS)
             }
 
-            // Single press handling:
-            // - If no long press mapping: fire immediately on key down
-            // - If long press mapping exists: 
-            //   - If key held > 450ms: long press fires (already handled above)
-            //   - If key released < 550ms: single press fires on release
-            // - If key held briefly (between 200-450ms): single press fires on release
-            if (long == null && single != null) {
+            // Fire single press immediately only when no ambiguity exists
+            // (no double or long mapping on this button).
+            if (long == null && double == null && single != null) {
                 state.firedOnDown = true
                 Log.i(TAG, "Press $keyCode -> ${single.action}")
                 fire(single)
@@ -192,11 +197,37 @@ class TvAccessibilityService : AccessibilityService() {
         }
 
         // ACTION_UP
-        val state = keyStates.remove(keyCode) ?: return false
+        val state = keyStates[keyCode] ?: return false
         state.longRunnable?.let { handler.removeCallbacks(it) }
-        state.doubleRunnable?.let { handler.removeCallbacks(it) }
-        // If a double-press was pending (first press, no second), the
-        // single press mapping (if any) can fire on release.
+        state.longRunnable = null
+
+        if (state.doubleFired || state.longFired) {
+            keyStates.remove(keyCode)
+            return true
+        }
+
+        if (state.double != null) {
+            // Wait briefly for a possible second press before deciding
+            // between single press and double press.
+            state.awaitingSecondPress = true
+            state.firstUpTime = System.currentTimeMillis()
+            val runnable = Runnable {
+                val current = keyStates[keyCode] ?: return@Runnable
+                if (!current.awaitingSecondPress) return@Runnable
+                keyStates.remove(keyCode)
+                if (!current.longFired && !current.firedOnDown) {
+                    current.single?.let {
+                        Log.i(TAG, "Short release $keyCode -> ${it.action}")
+                        fire(it)
+                    }
+                }
+            }
+            state.doubleRunnable = runnable
+            handler.postDelayed(runnable, DOUBLE_PRESS_WINDOW_MS)
+            return true
+        }
+
+        keyStates.remove(keyCode)
         if (!state.longFired && !state.firedOnDown && state.single != null) {
             Log.i(TAG, "Short release $keyCode -> ${state.single.action}")
             fire(state.single)

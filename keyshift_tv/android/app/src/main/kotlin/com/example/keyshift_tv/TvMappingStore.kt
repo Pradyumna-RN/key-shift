@@ -223,7 +223,11 @@ object TvRuntimeState {
     @Synchronized
     fun recordAction(mapping: TvMapping, result: String) {
         triggerCount += 1
-        val trigger = if (mapping.trigger == TvTriggers.LONG_PRESS) "hold" else "press"
+        val trigger = when (mapping.trigger) {
+            TvTriggers.LONG_PRESS -> "long press"
+            TvTriggers.DOUBLE_PRESS -> "double press"
+            else -> "press"
+        }
         lastActionStatus = "${mapping.keyLabel} ($trigger) → $result"
         lastActionTime = now()
     }

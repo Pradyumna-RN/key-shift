@@ -247,6 +247,50 @@ class TvController extends ChangeNotifier {
     _notify();
   }
 
+  /// Replaces every action slot for [keyCode] in one atomic save.
+  /// [replacement] contains one [TvMapping] per assigned trigger
+  /// (single press, double press, long press).
+  Future<void> replaceButtonMappings(
+    int keyCode,
+    List<TvMapping> replacement,
+  ) async {
+    final next = <TvMapping>[
+      ..._mappings.where((m) => m.keyCode != keyCode),
+      ...replacement,
+    ];
+    await _api.saveMappings(next);
+    if (_disposed) return;
+    _mappings = List.unmodifiable(next);
+    _notify();
+  }
+
+  /// Enables or disables every action slot assigned to [keyCode].
+  Future<void> setButtonEnabled(int keyCode, bool enabled) async {
+    var changed = false;
+    final next = _mappings.map((m) {
+      if (m.keyCode == keyCode && m.enabled != enabled) {
+        changed = true;
+        return m.copyWith(enabled: enabled);
+      }
+      return m;
+    }).toList();
+    if (!changed) return;
+    await _api.saveMappings(next);
+    if (_disposed) return;
+    _mappings = List.unmodifiable(next);
+    _notify();
+  }
+
+  /// Removes every action slot assigned to [keyCode].
+  Future<void> deleteButtonMappings(int keyCode) async {
+    final next = _mappings.where((m) => m.keyCode != keyCode).toList();
+    if (next.length == _mappings.length) return;
+    await _api.saveMappings(next);
+    if (_disposed) return;
+    _mappings = List.unmodifiable(next);
+    _notify();
+  }
+
   Future<void> setMappingEnabled(String id, bool enabled) async {
     final index = _mappings.indexWhere((m) => m.id == id);
     if (index < 0) return;

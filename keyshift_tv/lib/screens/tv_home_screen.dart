@@ -60,10 +60,14 @@ class _TvHomeScreenState extends State<TvHomeScreen>
       );
   }
 
-  Future<void> _openEditor([TvMapping? mapping]) async {
+  Future<void> _openEditor([TvMapping? mapping, int? keyCode]) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => TvEditorScreen(controller: _c, mapping: mapping),
+        builder: (_) => TvEditorScreen(
+          controller: _c,
+          mapping: mapping,
+          keyCode: keyCode,
+        ),
       ),
     );
     if (mounted) _c.refreshStatus();
@@ -88,9 +92,9 @@ class _TvHomeScreenState extends State<TvHomeScreen>
     if (mounted) setState(() => _togglingPause = false);
   }
 
-  Future<void> _setEnabled(TvMapping mapping, bool enabled) async {
+  Future<void> _setEnabled(_ButtonGroup group, bool enabled) async {
     try {
-      await _c.setMappingEnabled(mapping.id, enabled);
+      await _c.setButtonEnabled(group.keyCode, enabled);
     } catch (_) {
       _showNotice('Could not save that change.');
     }
@@ -313,8 +317,8 @@ class _TvHomeScreenState extends State<TvHomeScreen>
 
   // ── Main pane ──────────────────────────────────────────────────────────────
   Widget _buildMain(TvStatus status) {
-    final mappings = _c.mappings;
-    final enabledCount = mappings.where((m) => m.enabled).length;
+    final groups = _groupByButton(_c.mappings);
+    final enabledCount = groups.where((g) => g.enabled).length;
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 18, 22, 11),
       child: Column(
@@ -342,9 +346,9 @@ class _TvHomeScreenState extends State<TvHomeScreen>
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      mappings.isEmpty
+                      groups.isEmpty
                           ? 'Remap a TV remote button to a TV action.'
-                          : '${mappings.length} mapping${mappings.length == 1 ? '' : 's'} · $enabledCount active',
+                          : '${groups.length} button${groups.length == 1 ? '' : 's'} · $enabledCount active',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -357,7 +361,7 @@ class _TvHomeScreenState extends State<TvHomeScreen>
                   ],
                 ),
               ),
-              if (mappings.isNotEmpty) ...[
+              if (groups.isNotEmpty) ...[
                 const SizedBox(width: 10),
                 TvPill(
                   label: '$enabledCount ON',
@@ -383,7 +387,7 @@ class _TvHomeScreenState extends State<TvHomeScreen>
             _buildErrorBanner(_c.error!),
             const SizedBox(height: 9),
           ],
-          Expanded(child: _buildListArea(status, mappings)),
+          Expanded(child: _buildListArea(status, groups)),
           const SizedBox(height: 5),
           _buildFooterHints(),
         ],
@@ -537,8 +541,8 @@ class _TvHomeScreenState extends State<TvHomeScreen>
     );
   }
 
-  Widget _buildListArea(TvStatus status, List<TvMapping> mappings) {
-    if (_c.loading && mappings.isEmpty) {
+  Widget _buildListArea(TvStatus status, List<_ButtonGroup> groups) {
+    if (_c.loading && groups.isEmpty) {
       return const Center(
         child: SizedBox(
           width: 28,
@@ -550,20 +554,20 @@ class _TvHomeScreenState extends State<TvHomeScreen>
         ),
       );
     }
-    if (mappings.isEmpty) {
+    if (groups.isEmpty) {
       return _buildEmptyState(status);
     }
     return ListView.separated(
       padding: const EdgeInsets.only(top: 1, bottom: 8),
-      itemCount: mappings.length,
+      itemCount: groups.length,
       separatorBuilder: (context, index) => const SizedBox(height: 9),
       itemBuilder: (context, index) {
-        final mapping = mappings[index];
-        return _MappingCard(
-          mapping: mapping,
+        final group = groups[index];
+        return _ButtonGroupCard(
+          group: group,
           autofocus: index == 0,
-          onEdit: () => _openEditor(mapping),
-          onToggle: (value) => _setEnabled(mapping, value),
+          onEdit: () => _openEditor(group.primary, group.keyCode),
+          onToggle: (value) => _setEnabled(group, value),
         );
       },
     );
@@ -714,14 +718,59 @@ class _BrandHeader extends StatelessWidget {
   }
 }
 
-class _MappingCard extends StatelessWidget {
-  final TvMapping mapping;
+/// One remote button and all its action slots (single, double, long press).
+class _ButtonGroup {
+  final int keyCode;
+  final String keyLabel;
+  final bool enabled;
+  final Map<String, TvMapping> byTrigger;
+
+  const _ButtonGroup({
+    required this.keyCode,
+    required this.keyLabel,
+    required this.enabled,
+    required this.byTrigger,
+  });
+
+  TvMapping? operator [](String trigger) => byTrigger[trigger];
+
+  TvMapping get primary => byTrigger.values.first;
+}
+
+List<_ButtonGroup> _groupByButton(List<TvMapping> mappings) {
+  final groups = <int, _ButtonGroup>{};
+  for (final m in mappings) {
+    final existing = groups[m.keyCode];
+    if (existing == null) {
+      groups[m.keyCode] = _ButtonGroup(
+        keyCode: m.keyCode,
+        keyLabel: m.keyLabel,
+        enabled: m.enabled,
+        byTrigger: {m.trigger: m},
+      );
+    } else {
+      existing.byTrigger[m.trigger] = m;
+      if (m.enabled) {
+        groups[m.keyCode] = _ButtonGroup(
+          keyCode: existing.keyCode,
+          keyLabel: existing.keyLabel,
+          enabled: true,
+          byTrigger: existing.byTrigger,
+        );
+      }
+    }
+  }
+  return groups.values.toList(growable: false);
+}
+
+class _ButtonGroupCard extends StatelessWidget {
+  final _ButtonGroup group;
   final bool autofocus;
   final VoidCallback onEdit;
   final ValueChanged<bool> onToggle;
 
-  const _MappingCard({
-    required this.mapping,
+  const _ButtonGroupCard({
+    required this.group,
     required this.autofocus,
     required this.onEdit,
     required this.onToggle,
@@ -729,8 +778,7 @@ class _MappingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dim = !mapping.enabled;
-    final action = tvActionById(mapping.action);
+    final dim = !group.enabled;
     return Container(
       decoration: BoxDecoration(
         color: TvColors.surface,
@@ -741,19 +789,18 @@ class _MappingCard extends StatelessWidget {
         children: [
           Expanded(
             child: TvFocusable(
-              key: ValueKey('mapping-card-${mapping.id}'),
+              key: ValueKey('mapping-card-${group.keyCode}'),
               autofocus: autofocus,
               onTap: onEdit,
               semanticLabel:
-                  '${mapping.keyLabel}, ${triggerLabel(mapping.trigger)}, '
-                  '${tvActionLabel(mapping.action)}. Edit mapping.',
+                  '${group.keyLabel} button, ${group.enabled ? 'enabled' : 'disabled'}. Edit actions.',
               builder: (context, focused) {
                 return AnimatedContainer(
                   duration: const Duration(milliseconds: 130),
                   curve: Curves.easeOut,
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
-                    vertical: 11,
+                    vertical: 10,
                   ),
                   decoration: BoxDecoration(
                     color: focused ? const Color(0xFF1E1E23) : Colors.transparent,
@@ -776,7 +823,7 @@ class _MappingCard extends StatelessWidget {
                     child: Row(
                       children: [
                         ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 166),
+                          constraints: const BoxConstraints(maxWidth: 176),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
@@ -795,14 +842,14 @@ class _MappingCard extends StatelessWidget {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Icon(
-                                      tvKeyIcon(mapping.keyCode),
+                                      tvKeyIcon(group.keyCode),
                                       size: 16,
                                       color: TvColors.lime,
                                     ),
                                     const SizedBox(width: 6),
                                     Flexible(
                                       child: Text(
-                                        mapping.keyLabel,
+                                        group.keyLabel,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
@@ -819,34 +866,21 @@ class _MappingCard extends StatelessWidget {
                               const SizedBox(height: 5),
                               Padding(
                                 padding: const EdgeInsets.only(left: 2),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      mapping.trigger == kTriggerLongPress
-                                          ? Icons.timer_outlined
-                                          : Icons.touch_app_outlined,
-                                      size: 11,
-                                      color: TvColors.muted,
-                                    ),
-                                    const SizedBox(width: 3),
-                                    Text(
-                                      triggerLabel(mapping.trigger),
-                                      style: const TextStyle(
-                                        color: TvColors.muted,
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w600,
-                                        height: 1.2,
-                                      ),
-                                    ),
-                                  ],
+                                child: Text(
+                                  'Key code ${group.keyCode}',
+                                  style: const TextStyle(
+                                    color: TvColors.muted,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                    height: 1.2,
+                                  ),
                                 ),
                               ),
                             ],
                           ),
                         ),
                         const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 9),
+                          padding: EdgeInsets.symmetric(horizontal: 10),
                           child: Icon(
                             Icons.arrow_forward_rounded,
                             size: 18,
@@ -854,56 +888,15 @@ class _MappingCard extends StatelessWidget {
                           ),
                         ),
                         Expanded(
-                          child: Row(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Container(
-                                width: 35,
-                                height: 35,
-                                decoration: BoxDecoration(
-                                  color: TvColors.olive,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: const Color(0xFF364420),
-                                  ),
+                              for (final trigger in kActionTriggers)
+                                _ActionSlotRow(
+                                  trigger: trigger,
+                                  mapping: group[trigger],
                                 ),
-                                child: Icon(
-                                  action?.icon ?? Icons.bolt_rounded,
-                                  size: 18,
-                                  color: TvColors.lime,
-                                ),
-                              ),
-                              const SizedBox(width: 9),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      tvActionLabel(mapping.action),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: TvColors.offWhite,
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w700,
-                                        height: 1.2,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      tvActionSummary(mapping),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: TvColors.muted,
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w500,
-                                        height: 1.2,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
                             ],
                           ),
                         ),
@@ -920,24 +913,102 @@ class _MappingCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 TvToggle(
-                  key: ValueKey('mapping-toggle-${mapping.id}'),
-                  value: mapping.enabled,
-                  semanticLabel: '${mapping.keyLabel} mapping enabled',
-                  onTap: () => onToggle(!mapping.enabled),
+                  key: ValueKey('mapping-toggle-${group.primary.id}'),
+                  value: group.enabled,
+                  semanticLabel: '${group.keyLabel} mapping enabled',
+                  onTap: () => onToggle(!group.enabled),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  mapping.enabled ? 'On' : 'Off',
+                  group.enabled ? 'On' : 'Off',
                   style: TextStyle(
-                    color: mapping.enabled
-                        ? TvColors.lime
-                        : TvColors.mutedDark,
+                    color: group.enabled ? TvColors.lime : TvColors.mutedDark,
                     fontSize: 9.5,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 0.4,
                     height: 1.1,
                   ),
                 ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ActionSlotRow extends StatelessWidget {
+  final String trigger;
+  final TvMapping? mapping;
+
+  const _ActionSlotRow({required this.trigger, required this.mapping});
+
+  @override
+  Widget build(BuildContext context) {
+    final def = tvActionById(mapping?.action);
+    final assigned = mapping != null && def != null;
+    final icon = switch (trigger) {
+      kTriggerDoublePress => Icons.double_arrow_rounded,
+      kTriggerLongPress => Icons.timer_outlined,
+      _ => Icons.touch_app_outlined,
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Icon(icon, size: 13, color: assigned ? TvColors.lime : TvColors.muted),
+          const SizedBox(width: 6),
+          SizedBox(
+            width: 90,
+            child: Text(
+              triggerActionTitle(trigger),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: TvColors.muted,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                height: 1.2,
+              ),
+            ),
+          ),
+          const Icon(
+            Icons.arrow_forward_rounded,
+            size: 11,
+            color: TvColors.mutedDark,
+          ),
+          const SizedBox(width: 5),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  assigned ? tvActionLabel(mapping!.action) : 'Normal',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: assigned ? TvColors.offWhite : TvColors.mutedDark,
+                    fontSize: 12,
+                    fontWeight: assigned ? FontWeight.w700 : FontWeight.w500,
+                    height: 1.15,
+                  ),
+                ),
+                if (assigned) ...[
+                  const SizedBox(height: 1),
+                  Text(
+                    tvActionSummary(mapping!),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: TvColors.muted,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w500,
+                      height: 1.1,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

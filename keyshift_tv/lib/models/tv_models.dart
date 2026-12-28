@@ -10,12 +10,27 @@ const String kTriggerNone = 'none';
 
 const List<String> kAllTriggers = [kTriggerPress, kTriggerDoublePress, kTriggerLongPress, kTriggerNone];
 
+/// The three action slots available for every remote button.
+const List<String> kActionTriggers = [
+  kTriggerPress,
+  kTriggerDoublePress,
+  kTriggerLongPress,
+];
+
 String triggerLabel(String trigger) =>
     switch (trigger) {
       kTriggerLongPress => 'Long press',
       kTriggerDoublePress => 'Double press',
       kTriggerNone => 'Normal',
       _ => 'Press',
+    };
+
+/// User-facing title for an action slot (matches the grouped button editor).
+String triggerActionTitle(String trigger) =>
+    switch (trigger) {
+      kTriggerDoublePress => 'Double press',
+      kTriggerLongPress => 'Long press',
+      _ => 'Single press',
     };
 
 String triggerShortLabel(String trigger) =>
@@ -66,7 +81,11 @@ class TvMapping {
       keyLabel:
           rawLabel ?? (rawKeyCode >= 0 ? 'Key $rawKeyCode' : 'Unknown button'),
       trigger:
-          rawTrigger == kTriggerLongPress ? kTriggerLongPress : kTriggerPress,
+          rawTrigger == kTriggerDoublePress
+              ? kTriggerDoublePress
+              : rawTrigger == kTriggerLongPress
+              ? kTriggerLongPress
+              : kTriggerPress,
       action: (json['action'] ?? '').toString(),
       param: _nonEmpty(json['param']),
       paramLabel: _nonEmpty(json['paramLabel']),

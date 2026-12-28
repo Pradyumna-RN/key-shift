@@ -263,7 +263,7 @@ void main() {
     expect(find.text('KeyShift TV'), findsOneWidget);
     expect(find.text('Remote buttons'), findsOneWidget);
     expect(find.text('Active'), findsOneWidget);
-    expect(find.text('2 mappings · 2 active'), findsOneWidget);
+    expect(find.text('2 buttons · 2 active'), findsOneWidget);
     expect(find.text('Menu'), findsOneWidget);
     expect(find.text('TV settings'), findsOneWidget);
     expect(find.text('Guide'), findsOneWidget);
@@ -272,7 +272,7 @@ void main() {
     await _tapKey(tester, const ValueKey('mapping-toggle-m1'));
     expect(api.stored.first.enabled, isFalse);
     expect(controller.mappings.first.enabled, isFalse);
-    expect(find.text('2 mappings · 1 active'), findsOneWidget);
+    expect(find.text('2 buttons · 1 active'), findsOneWidget);
     expect(find.text('Off'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -322,7 +322,7 @@ void main() {
     expect(find.text('No mappings yet'), findsOneWidget);
 
     await _tapKey(tester, const Key('empty-new-mapping'));
-    expect(find.text('New mapping'), findsOneWidget);
+    expect(find.text('New button mapping'), findsOneWidget);
     expect(find.text('No button chosen'), findsOneWidget);
 
     await _tapKey(tester, const Key('capture-button'));
@@ -335,16 +335,15 @@ void main() {
     expect(find.text('Press a button on your remote'), findsNothing);
     expect(api.captureActive, isFalse);
     expect(find.text('Menu'), findsOneWidget);
-    expect(find.textContaining('Assigned: Single=open_app, Double=do_nothing, Long=do_nothing'), findsOneWidget);
+    expect(find.textContaining('Captured Menu'), findsOneWidget);
 
-    await _tapKey(tester, const Key('action-selector'));
-    expect(
-      find.descendant(
-        of: find.byType(Dialog),
-        matching: find.text('Choose an action'),
-      ),
-      findsOneWidget,
-    );
+    // All three press types are available for the same button
+    expect(find.byKey(const Key('action-selector-press')), findsOneWidget);
+    expect(find.byKey(const Key('action-selector-double-press')), findsOneWidget);
+    expect(find.byKey(const Key('action-selector-long-press')), findsOneWidget);
+    expect(find.text('Normal (default)'), findsNWidgets(3));
+
+    await _tapKey(tester, const Key('action-selector-press'));
     await _tapDialogOption(
       tester,
       find.byKey(const ValueKey('action-option-open_settings')),
@@ -385,10 +384,10 @@ void main() {
     expect(find.text('No button chosen'), findsOneWidget);
   });
 
-  testWidgets('editor blocks duplicate trigger and saves a long-press mapping', (
+  testWidgets('one button holds single, double and long press actions', (
     tester,
   ) async {
-    final api = FakeTvApi(mappings: [_map(id: 'existing')]);
+    final api = FakeTvApi();
     await _pumpApp(tester, api);
 
     await _tapKey(tester, const Key('new-mapping'));
@@ -400,31 +399,77 @@ void main() {
     );
     expect(find.textContaining('Selected Menu'), findsOneWidget);
 
-    await _tapKey(tester, const Key('action-selector'));
+    // Assigning no action keeps normal behaviour and does not save.
+    await _tapKey(tester, const Key('save-mapping'));
+    expect(
+      find.textContaining('Choose at least one action for this button'),
+      findsOneWidget,
+    );
+    expect(api.stored, isEmpty);
+
+    await _tapKey(tester, const Key('action-selector-press'));
     await _tapDialogOption(
       tester,
       find.byKey(const ValueKey('action-option-go_home')),
     );
 
-    await _tapKey(tester, const Key('save-mapping'));
-    expect(
-      find.text(
-        'Menu · Press is already mapped. Edit the existing mapping instead.',
-      ),
-      findsOneWidget,
+    await _tapKey(tester, const Key('action-selector-double-press'));
+    await _tapDialogOption(
+      tester,
+      find.byKey(const ValueKey('action-option-open_recents')),
     );
-    expect(api.stored, hasLength(1));
 
-    await _tapKey(tester, const Key('trigger-long'));
+    await _tapKey(tester, const Key('action-selector-long-press'));
+    await _tapDialogOption(
+      tester,
+      find.byKey(const ValueKey('action-option-open_settings')),
+    );
+
     await _tapKey(tester, const Key('save-mapping'));
 
     expect(find.text('Remote buttons'), findsOneWidget);
+    // One button card with three action slots
+    expect(find.text('1 button · 1 active'), findsOneWidget);
+    expect(find.text('Menu'), findsOneWidget);
+    expect(api.stored, hasLength(3));
+    expect(api.stored.every((m) => m.keyCode == kKeyCodeMenu), isTrue);
+    expect(
+      api.stored.map((m) => m.trigger).toSet(),
+      {kTriggerPress, kTriggerDoublePress, kTriggerLongPress},
+    );
+    expect(
+      api.stored
+          .firstWhere((m) => m.trigger == kTriggerPress)
+          .action,
+      'go_home',
+    );
+    expect(
+      api.stored
+          .firstWhere((m) => m.trigger == kTriggerDoublePress)
+          .action,
+      'open_recents',
+    );
+    expect(
+      api.stored
+          .firstWhere((m) => m.trigger == kTriggerLongPress)
+          .action,
+      'open_settings',
+    );
+
+    // Re-opening the same button shows all three assigned actions
+    await _tapKey(tester, const ValueKey('mapping-card-$kKeyCodeMenu'));
+    expect(find.text('Edit button'), findsOneWidget);
+    expect(find.text('Normal (default)'), findsNothing);
+    expect(find.text('Home'), findsOneWidget);
+    expect(find.text('Recent apps'), findsOneWidget);
+    expect(find.text('TV settings'), findsOneWidget);
+
+    // Clearing a slot returns it to Normal
+    await _tapKey(tester, const Key('clear-action-double-press'));
+    expect(find.textContaining('Double press set to Normal'), findsOneWidget);
+    await _tapKey(tester, const Key('save-mapping'));
     expect(api.stored, hasLength(2));
-    final saved = api.stored.last;
-    expect(saved.keyCode, kKeyCodeMenu);
-    expect(saved.trigger, kTriggerLongPress);
-    expect(saved.action, 'go_home');
-    expect(saved.enabled, isTrue);
+    expect(find.text('1 button · 1 active'), findsOneWidget);
   });
 
   testWidgets('editing a mapping to open an app picks from installed apps', (
@@ -442,24 +487,24 @@ void main() {
     );
     await _pumpApp(tester, api);
 
-    await _tapKey(tester, const ValueKey('mapping-card-m1'));
-    expect(find.text('Edit mapping'), findsOneWidget);
+    await _tapKey(tester, const ValueKey('mapping-card-$kKeyCodeMenu'));
+    expect(find.text('Edit button'), findsOneWidget);
 
-    await _tapKey(tester, const Key('action-selector'));
+    await _tapKey(tester, const Key('action-selector-press'));
     await _tapDialogOption(
       tester,
       find.byKey(const ValueKey('action-option-launch_app')),
     );
     expect(find.text('Open an app'), findsOneWidget);
 
-    await _tapKey(tester, const Key('app-selector'));
+    await _tapKey(tester, const Key('app-selector-press'));
     await _tapDialogOption(
       tester,
       find.byKey(const ValueKey('app-option-com.example.video')),
     );
     expect(find.text('Video App'), findsOneWidget);
 
-    await _tapKey(tester, const Key('test-action'));
+    await _tapKey(tester, const Key('test-action-press'));
     expect(api.testedActions, ['launch_app']);
     expect(find.text('Test: Ran launch_app'), findsOneWidget);
 
@@ -478,9 +523,9 @@ void main() {
     final api = FakeTvApi(mappings: [_map(id: 'm1')]);
     await _pumpApp(tester, api);
 
-    await _tapKey(tester, const ValueKey('mapping-card-m1'));
+    await _tapKey(tester, const ValueKey('mapping-card-$kKeyCodeMenu'));
     await _tapKey(tester, const Key('delete-mapping'));
-    expect(find.text('Delete mapping?'), findsOneWidget);
+    expect(find.text('Delete button mapping?'), findsOneWidget);
 
     await _tapKey(tester, const Key('confirm-dialog-action'));
     expect(find.text('Remote buttons'), findsOneWidget);
