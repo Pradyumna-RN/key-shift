@@ -312,8 +312,12 @@ object TvActionExecutor {
                 if (launchIntent(context, intent)) "Opened night mode dialog" else openSettingsAction(context, Settings.ACTION_DISPLAY_SETTINGS, "Opened display settings")
             }
             "make_screen_black" -> {
-                val intent = Intent(context, BlackScreenActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                if (launchIntent(context, intent)) "Screen black overlay shown" else "FAILED to show black screen"
+                val service = accessibilityService
+                if (service != null && BlackScreenOverlay.show(service)) {
+                    "Screen black overlay shown (app unchanged; press any button to restore)"
+                } else {
+                    "FAILED to show black screen (accessibility service not connected)"
+                }
             }
 
             "show_message" -> {

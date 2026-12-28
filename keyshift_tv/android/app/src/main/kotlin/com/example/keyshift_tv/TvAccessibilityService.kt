@@ -120,6 +120,7 @@ class TvAccessibilityService : AccessibilityService() {
     }
 
     private fun clearAllState() {
+        BlackScreenOverlay.dismiss()
         gestures.values.forEach { g -> g.longRunnable?.let { handler.removeCallbacks(it) } }
         gestures.clear()
         pendingFirstTap.values.forEach { t -> t.runnable?.let { handler.removeCallbacks(it) } }
@@ -144,6 +145,13 @@ class TvAccessibilityService : AccessibilityService() {
         val action = event.action
         if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) {
             return super.onKeyEvent(event)
+        }
+
+        // Any remote button restores the normal screen and passes through
+        // untouched to the app that was visible before the black overlay.
+        if (BlackScreenOverlay.isShown && action == KeyEvent.ACTION_DOWN) {
+            BlackScreenOverlay.dismiss()
+            return false
         }
 
         // Capture mode: consume the first press and report it to the UI.

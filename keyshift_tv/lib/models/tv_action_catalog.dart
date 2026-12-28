@@ -135,7 +135,7 @@ const List<TvActionDef> kTvActions = [
   TvActionDef('night_mode', 'Night mode', kGroupNightMode, 'Toggle night mode (best effort).', Icons.nightlight_round),
   TvActionDef('night_mode_on_off', 'Night mode on/off', kGroupNightMode, 'Toggle night mode on or off.', Icons.dark_mode_rounded),
   TvActionDef('night_mode_dialog', 'Night mode dialog', kGroupNightMode, 'Open night mode dialog/settings.', Icons.bedtime_rounded),
-  TvActionDef('make_screen_black', 'Make the screen black', kGroupNightMode, 'Show a black overlay to make the screen black.', Icons.dark_mode_outlined),
+  TvActionDef('make_screen_black', 'Make the screen black', kGroupNightMode, 'Blank the screen without switching apps; press any button to restore.', Icons.dark_mode_outlined),
 
   // ── Messages / misc ───────────────────────────────────────────────────────
   TvActionDef('show_message', 'Show a message', kGroupOther, 'Show a short on-screen message.', Icons.chat_bubble_outline_rounded, needsMessage: true),
