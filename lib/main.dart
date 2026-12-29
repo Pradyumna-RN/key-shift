@@ -385,8 +385,8 @@ class _KeyShiftHomeScreenState extends State<KeyShiftHomeScreen>
                                         color: KeyShiftColors.white)),
                                 Text(
                                   granted
-                                      ? 'Granted — Silent / ringer cycling works'
-                                      : 'Required for true Silent (Do Not Disturb access)',
+                                      ? 'Granted - Silent / ringer cycling works'
+                                      : 'Optional - Silent uses the volume-key path without it',
                                   style: const TextStyle(
                                       fontSize: 13,
                                       color: KeyShiftColors.muted),
@@ -442,8 +442,8 @@ class _KeyShiftHomeScreenState extends State<KeyShiftHomeScreen>
                                         color: KeyShiftColors.white)),
                                 Text(
                                   granted
-                                      ? 'Granted — enables DND on Vivo/OriginOS'
-                                      : 'Needed for DND / Silent on some phones',
+                                      ? 'Granted - enables DND on Vivo/OriginOS'
+                                      : 'Optional - only needed for full DND control',
                                   style: const TextStyle(
                                       fontSize: 13,
                                       color: KeyShiftColors.muted),

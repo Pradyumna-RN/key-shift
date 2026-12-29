@@ -45,6 +45,16 @@ object ActionExecutor {
     private const val KEY_VARIABLES = "variables_json"
     private const val KEY_SILENT_RING_VOL = "silent_ring_vol"
     private const val KEY_SILENT_NOTIF_VOL = "silent_notif_vol"
+
+    /**
+     * Hidden `AudioManager.FLAG_FROM_KEY` (1 << 12): marks a volume
+     * adjustment as coming from a hardware volume key. AudioService exempts
+     * such adjustments from the Do Not Disturb policy-access check in
+     * `checkForRingerModeChange`, which is how the physical volume keys can
+     * enter/leave Silent without Notification policy access.
+     */
+    private const val FLAG_FROM_KEY = 1 shl 12
+
     const val KEY_VIBRATE_ON_TRIGGER = "vibrate_on_trigger"
 
     @Volatile
@@ -443,6 +453,23 @@ object ActionExecutor {
         else -> "Unknown ringer action: $action"
     }
 
+    /**
+     * Applies a ringer mode, verifying the result by reading the mode back.
+     *
+     * Silent is special on Android N+: entering or leaving
+     * [AudioManager.RINGER_MODE_SILENT] would toggle Do Not Disturb, so
+     * `setRingerMode(SILENT)` throws a SecurityException unless the app has
+     * Notification policy (DND) access — which Vivo/OriginOS does not even
+     * list for sideloaded apps. We therefore:
+     *   1. try the direct `setRingerMode` call (works with policy access,
+     *      and never uses total-silence DND),
+     *   2. fall back to the hardware volume-key path
+     *      (`FLAG_ALLOW_RINGER_MODES|FLAG_FROM_KEY` volume-down from
+     *      Vibrate), which AudioService exempts from the policy check —
+     *      this is the same path the physical volume keys use,
+     *   3. only then fall back to muting the ring/notification streams
+     *      (mode stays Vibrate, so it is reported honestly as muted).
+     */
     private fun setRingerMode(context: Context, mode: Int, label: String): String {
         val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             ?: return "Audio service unavailable"
@@ -450,51 +477,113 @@ object ActionExecutor {
             context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         } else null
         val policyGranted = nm?.isNotificationPolicyAccessGranted == true
-        val silent = mode == AudioManager.RINGER_MODE_SILENT
-        var applied = false
+        val zen = runCatching {
+            Settings.Global.getInt(context.contentResolver, "zen_mode", 0)
+        }.getOrDefault(-1)
+        Log.i(
+            TAG,
+            "setRingerMode target=${modeName(mode)} before=${modeName(audio.ringerMode)} " +
+                "policy=$policyGranted zen=$zen"
+        )
 
-        if (silent) {
-            if (policyGranted && nm != null) {
-                // On Android N+ silent mode is coupled to DND; this is the
-                // supported way to enter it and avoids reverting to Vibrate.
-                applied = runCatching {
-                    nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)
-                }.isSuccess
+        if (mode == AudioManager.RINGER_MODE_SILENT) {
+            val entered = enterSilent(audio)
+            return if (entered) {
+                Log.i(TAG, "Silent entered, mode=${modeName(audio.ringerMode)}")
+                "$label mode set"
             } else {
-                // Without Notification policy access, true Silent (== DND
-                // on N+) cannot be set. Best effort: mute the ring and
-                // notification streams so nothing audible is left, and
-                // remember the previous volumes to restore later.
+                // Last resort: streams at zero (mode itself stays Vibrate).
                 muteRingAndNotificationStreams(context, audio)
-                applied = runCatching {
-                    audio.setRingerMode(AudioManager.RINGER_MODE_SILENT)
-                }.isSuccess
-                // OEMs that ignore setRingerMode(SILENT) still get volume 0.
-                runCatching { audio.setStreamVolume(AudioManager.STREAM_RING, 0, 0) }
-                runCatching { audio.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 0, 0) }
+                Log.w(
+                    TAG,
+                    "Silent not entered (mode=${modeName(audio.ringerMode)}); " +
+                        "ring/notification streams muted instead"
+                )
+                "$label mode NOT entered (still ${modeName(audio.ringerMode)}; " +
+                    "ring/notification muted)"
+            }
+        }
+
+        // Ring / Vibrate. Leaving real Silent is gated the same way as
+        // entering it, so exit through the volume-key path when needed.
+        if (audio.ringerMode == AudioManager.RINGER_MODE_SILENT) {
+            runCatching { audio.setRingerMode(mode) }
+                .onFailure { Log.w(TAG, "Direct exit from Silent failed", it) }
+            if (audio.ringerMode == AudioManager.RINGER_MODE_SILENT) {
+                exitSilentViaVolumeKey(audio, mode)
             }
         } else {
-            // Leaving Silent restores the volumes we muted (if any).
-            restoreRingAndNotificationStreams(context, audio)
-            // Clear DND first so Silent does not immediately snap back.
-            if (policyGranted && nm != null &&
-                Settings.Global.getInt(context.contentResolver, "zen_mode", 0) != 0
-            ) {
-                runCatching { nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL) }
-            }
-            applied = runCatching { audio.setRingerMode(mode) }.isSuccess
-            if (mode == AudioManager.RINGER_MODE_NORMAL) {
-                runCatching {
-                    audio.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_UNMUTE, 0)
-                }
+            runCatching { audio.setRingerMode(mode) }
+                .onFailure { Log.w(TAG, "setRingerMode($label) failed", it) }
+        }
+        // Restore volumes that a previous muted fallback zeroed.
+        restoreRingAndNotificationStreams(context, audio)
+        if (mode == AudioManager.RINGER_MODE_NORMAL) {
+            runCatching {
+                audio.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_UNMUTE, 0)
             }
         }
-        return when {
-            !applied -> "FAILED to set $label mode"
-            silent && !policyGranted ->
-                "$label mode set (ring/notification muted; grant Do Not Disturb access for full silence)"
-            else -> "$label mode set"
+        val applied = audio.ringerMode == mode
+        Log.i(TAG, "setRingerMode $label applied=$applied now=${modeName(audio.ringerMode)}")
+        return if (applied) "$label mode set" else "FAILED to set $label mode " +
+            "(now ${modeName(audio.ringerMode)})"
+    }
+
+    private fun modeName(mode: Int): String = when (mode) {
+        AudioManager.RINGER_MODE_NORMAL -> "NORMAL"
+        AudioManager.RINGER_MODE_VIBRATE -> "VIBRATE"
+        AudioManager.RINGER_MODE_SILENT -> "SILENT"
+        else -> "UNKNOWN($mode)"
+    }
+
+    /** Enters Silent without needing Notification policy access. */
+    private fun enterSilent(audio: AudioManager): Boolean {
+        if (audio.ringerMode == AudioManager.RINGER_MODE_SILENT) return true
+        // 1. Direct call — allowed when policy access is granted.
+        runCatching { audio.setRingerMode(AudioManager.RINGER_MODE_SILENT) }
+            .onFailure { Log.w(TAG, "Direct setRingerMode(SILENT) failed", it) }
+        if (audio.ringerMode == AudioManager.RINGER_MODE_SILENT) return true
+
+        // 2. Volume-key path: from Vibrate, volume-down enters Silent when
+        //    the device allows it (volumeDownToEnterSilent). FLAG_FROM_KEY
+        //    exempts this from the DND policy-access check, exactly like a
+        //    physical volume key press.
+        if (audio.ringerMode != AudioManager.RINGER_MODE_VIBRATE) {
+            runCatching { audio.setRingerMode(AudioManager.RINGER_MODE_VIBRATE) }
+                .onFailure { Log.w(TAG, "setRingerMode(VIBRATE) before silent failed", it) }
         }
+        if (audio.ringerMode == AudioManager.RINGER_MODE_SILENT) return true
+        if (audio.ringerMode != AudioManager.RINGER_MODE_VIBRATE) return false
+        val flags = AudioManager.FLAG_ALLOW_RINGER_MODES or FLAG_FROM_KEY
+        // Reset AudioService's previous-direction tracking: the Vibrate ->
+        // Silent transition only fires when the previous adjustment was not
+        // already volume-down.
+        runCatching { audio.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_SAME, flags) }
+        runCatching { audio.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_LOWER, flags) }
+            .onFailure { Log.w(TAG, "Volume-key enter Silent failed", it) }
+        Log.i(TAG, "After volume-key silent attempt mode=${modeName(audio.ringerMode)}")
+        return audio.ringerMode == AudioManager.RINGER_MODE_SILENT
+    }
+
+    /** Leaves Silent via the volume-key path; ends in [targetMode] if possible. */
+    private fun exitSilentViaVolumeKey(audio: AudioManager, targetMode: Int): Boolean {
+        val flags = AudioManager.FLAG_ALLOW_RINGER_MODES or FLAG_FROM_KEY
+        // Unmute from Silent goes straight to Normal internally.
+        runCatching { audio.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_UNMUTE, flags) }
+            .onFailure { Log.w(TAG, "Volume-key exit Silent (unmute) failed", it) }
+        if (audio.ringerMode == AudioManager.RINGER_MODE_SILENT) {
+            // Raise from Silent goes to Vibrate internally.
+            runCatching { audio.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_RAISE, flags) }
+                .onFailure { Log.w(TAG, "Volume-key exit Silent (raise) failed", it) }
+        }
+        if (audio.ringerMode != AudioManager.RINGER_MODE_SILENT &&
+            audio.ringerMode != targetMode
+        ) {
+            // Normal <-> Vibrate transitions need no policy access.
+            runCatching { audio.setRingerMode(targetMode) }
+        }
+        Log.i(TAG, "After volume-key exit silent attempt mode=${modeName(audio.ringerMode)}")
+        return audio.ringerMode == targetMode
     }
 
     /** Without Notification policy access, true Silent can't be entered via
