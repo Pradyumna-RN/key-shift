@@ -803,6 +803,7 @@ class _ActionPickerSheetState extends State<_ActionPickerSheet> {
   /// Key attached to the currently selected action's row so the list can
   /// reopen focused on it instead of always starting at the top.
   final GlobalKey _selectedRowKey = GlobalKey(debugLabel: 'selected-action');
+  final ScrollController _scrollController = ScrollController();
 
   @override
   void initState() {
@@ -810,20 +811,56 @@ class _ActionPickerSheetState extends State<_ActionPickerSheet> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToSelected());
   }
 
+  /// Approximate pixel offset of the selected row in the unfiltered list.
+  /// Rows are fixed height (52 + 1px margins); headers are ~43px. This is
+  /// only used to bring the selected row into the built/cache range — the
+  /// following `ensureVisible` then aligns it exactly.
+  double? _selectedApproxOffset() {
+    const rowHeight = 54.0;
+    const headerHeight = 43.0;
+    if (widget.selectedAction == kActionLaunchApp) return 4 + 4;
+    var offset = 4.0 + 4 + rowHeight; // list padding + pick-app row block
+    for (final group in kActionGroups) {
+      final items = kActionCatalog
+          .where((a) => a.id != kActionLaunchApp && a.group == group)
+          .toList();
+      if (items.isEmpty) continue;
+      final index =
+          items.indexWhere((a) => a.id == widget.selectedAction);
+      if (index >= 0) return offset + headerHeight + index * rowHeight;
+      offset += headerHeight + items.length * rowHeight;
+    }
+    return null;
+  }
+
   void _scrollToSelected() {
-    if (!mounted) return;
-    final rowContext = _selectedRowKey.currentContext;
-    if (rowContext == null) return;
-    Scrollable.ensureVisible(
-      rowContext,
-      alignment: 0.15,
-      duration: Duration.zero,
-    );
+    if (!mounted || !_scrollController.hasClients) return;
+    final approx = _selectedApproxOffset();
+    if (approx == null) return;
+    final position = _scrollController.position;
+    const rowHeight = 54.0;
+    final alreadyVisible = approx >= position.pixels &&
+        approx + rowHeight <= position.pixels + position.viewportDimension;
+    if (alreadyVisible) return;
+    _scrollController.jumpTo(approx.clamp(0.0, position.maxScrollExtent));
+    // The row may not have been built before the jump (ListView cache
+    // extent); align exactly once it exists.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final rowContext = _selectedRowKey.currentContext;
+      if (rowContext == null) return;
+      Scrollable.ensureVisible(
+        rowContext,
+        alignment: 0.15,
+        duration: Duration.zero,
+      );
+    });
   }
 
   @override
   void dispose() {
     _search.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -940,27 +977,27 @@ class _ActionPickerSheetState extends State<_ActionPickerSheet> {
                 ),
               ),
             ),
-            // ── Pick an installed app (pinned above the scrolling list) ──
-            if (showPickApp)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
-                child: _ActionRow(
-                  icon: Icons.grid_view_rounded,
-                  label: 'Pick an installed app',
-                  selected: appLaunchSelected,
-                  bold: true,
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    Navigator.pop(context, 'pick_app');
-                  },
-                ),
-              ),
             // ── List ─────────────────────────────────────────────────
             Expanded(
               child: ListView(
+                controller: _scrollController,
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                 physics: const BouncingScrollPhysics(),
                 children: [
+                  if (showPickApp) ...[
+                    const SizedBox(height: 4),
+                    _ActionRow(
+                      key: appLaunchSelected ? _selectedRowKey : null,
+                      icon: Icons.grid_view_rounded,
+                      label: 'Pick an installed app',
+                      selected: appLaunchSelected,
+                      bold: true,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        Navigator.pop(context, 'pick_app');
+                      },
+                    ),
+                  ],
                   ...kActionGroups.expand((group) {
                     final items =
                         matching.where((a) => a.group == group).toList();

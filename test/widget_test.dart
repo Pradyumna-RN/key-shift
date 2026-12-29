@@ -62,7 +62,6 @@ void main() {
         onToggleShortcut: (_) {},
         onOpenAccessibility: () {},
         onOpenAssistant: () {},
-        onShowDiagnostics: () {},
         onOpenSettings: () {},
       ),
     ));

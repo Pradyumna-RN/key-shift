@@ -3,7 +3,6 @@ package com.example.power_remapper_app_new
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.KeyguardManager
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
@@ -501,17 +500,13 @@ object ActionExecutor {
     private fun setRingerMode(context: Context, mode: Int, label: String): String {
         val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             ?: return "Audio service unavailable"
-        val nm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        } else null
-        val policyGranted = nm?.isNotificationPolicyAccessGranted == true
         val zen = runCatching {
             Settings.Global.getInt(context.contentResolver, "zen_mode", 0)
         }.getOrDefault(-1)
         Log.i(
             TAG,
             "setRingerMode target=${modeName(mode)} before=${modeName(audio.ringerMode)} " +
-                "policy=$policyGranted zen=$zen"
+                "zen=$zen"
         )
 
         if (mode == AudioManager.RINGER_MODE_SILENT) {

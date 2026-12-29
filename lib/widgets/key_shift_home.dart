@@ -122,7 +122,6 @@ class KeyShiftHome extends StatefulWidget {
   final ValueChanged<Shortcut> onToggleShortcut;
   final VoidCallback onOpenAccessibility;
   final VoidCallback onOpenAssistant;
-  final VoidCallback onShowDiagnostics;
   final VoidCallback onOpenSettings;
 
   const KeyShiftHome({
@@ -136,7 +135,6 @@ class KeyShiftHome extends StatefulWidget {
     required this.onToggleShortcut,
     required this.onOpenAccessibility,
     required this.onOpenAssistant,
-    required this.onShowDiagnostics,
     required this.onOpenSettings,
   });
 
@@ -198,8 +196,6 @@ class _KeyShiftHomeState extends State<KeyShiftHome> {
                           widget.onOpenAccessibility();
                         } else if (value == 'assistant') {
                           widget.onOpenAssistant();
-                        } else if (value == 'diagnostics') {
-                          widget.onShowDiagnostics();
                         } else if (value == 'settings') {
                           widget.onOpenSettings();
                         }
@@ -214,9 +210,6 @@ class _KeyShiftHomeState extends State<KeyShiftHome> {
                         PopupMenuItem(
                             value: 'assistant',
                             child: Text('Assistant settings')),
-                        PopupMenuItem(
-                            value: 'diagnostics',
-                            child: Text('Diagnostics')),
                       ],
                     ),
                   ],

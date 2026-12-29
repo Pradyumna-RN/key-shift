@@ -1,6 +1,5 @@
 package com.example.power_remapper_app_new
 
-import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -69,14 +68,6 @@ class MainActivity : FlutterActivity() {
                         openBatteryOptimizationSettings()
                         result.success(null)
                     }
-                    "openNotificationPolicySettings" -> {
-                        openNotificationPolicySettings()
-                        result.success(null)
-                    }
-                    "openNotificationAccessSettings" -> {
-                        openNotificationAccessSettings()
-                        result.success(null)
-                    }
                     "openAssistantSettings" -> {
                         openAssistantSettings()
                         result.success(null)
@@ -84,10 +75,6 @@ class MainActivity : FlutterActivity() {
                     "openSystemSettings" -> {
                         startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         result.success(null)
-                    }
-                    "getDebugStatus" -> {
-                        val debug = getDebugStatus()
-                        result.success(debug)
                     }
                     "getShortcuts" -> {
                         val list = ShortcutStore.getShortcuts(this)
@@ -185,9 +172,6 @@ class MainActivity : FlutterActivity() {
                             result.success(ActionExecutor.execute(this, cfg, "Test from app"))
                         }
                     }
-                    "getCtsStatus" -> {
-                        result.success(getCtsStatus())
-                    }
                     "getInstalledApps" -> {
                         executor.execute {
                             try {
@@ -248,40 +232,11 @@ class MainActivity : FlutterActivity() {
         }
 
         val isAccessibility = isAccessibilityServiceEnabled()
-        val hasDndAccess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
-                ?.isNotificationPolicyAccessGranted == true
-        } else {
-            true
-        }
-
-        val hasNotificationAccess = Settings.Secure.getString(
-            contentResolver, "enabled_notification_listeners"
-        )?.contains(packageName) == true
 
         return mapOf(
             "accessibility" to isAccessibility,
             "overlay" to canOverlay,
-            "batteryOptimization" to isBatteryIgnored,
-            "dndAccess" to hasDndAccess,
-            "notificationAccess" to hasNotificationAccess
-        )
-    }
-
-    private fun getDebugStatus(): Map<String, Any?> {
-        val prefs = getSharedPreferences("power_remapper_debug", Context.MODE_PRIVATE)
-        return mapOf(
-            "lastEventPkg" to (prefs.getString("last_event_pkg", "None") ?: "None"),
-            "lastEventClass" to (prefs.getString("last_event_class", "None") ?: "None"),
-            "lastEventText" to (prefs.getString("last_event_text", "None") ?: "None"),
-            "lastEventTime" to (prefs.getString("last_event_time", "None") ?: "None"),
-            "triggerCount" to prefs.getInt("trigger_count", 0),
-            "lastActionStatus" to (prefs.getString("last_action_status", "None") ?: "None"),
-            "lastWindowPkg" to (prefs.getString("last_window_pkg", "None") ?: "None"),
-            "lastWindowClass" to (prefs.getString("last_window_class", "None") ?: "None"),
-            "lastWindowText" to (prefs.getString("last_window_text", "") ?: ""),
-            "lastWindowTime" to (prefs.getString("last_window_time", "None") ?: "None"),
-            "windowLog" to (prefs.getString("window_log", "None") ?: "None")
+            "batteryOptimization" to isBatteryIgnored
         )
     }
 
@@ -381,30 +336,6 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun openNotificationPolicySettings() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                startActivity(intent)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to open Do Not Disturb access settings", e)
-        }
-    }
-
-    private fun openNotificationAccessSettings() {
-        try {
-            val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(intent)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to open notification access settings", e)
-        }
-    }
-
     private fun openAssistantSettings() {
         try {
             val intent = Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).apply {
@@ -421,46 +352,6 @@ class MainActivity : FlutterActivity() {
                 Log.e(TAG, "Failed to open assistant settings", ex)
             }
         }
-    }
-
-    private fun isPackageInstalled(pkg: String): Boolean {
-        return try {
-            packageManager.getPackageInfo(pkg, 0)
-            true
-        } catch (e: PackageManager.NameNotFoundException) {
-            false
-        }
-    }
-
-    /**
-     * Circle-to-Search prerequisites, shown in the app's diagnostics:
-     *  - mictsInstalled: MiCTS bridge app present (primary CTS path)
-     *  - googleAppInstalled: Google app present
-     *  - googleDefaultAssistant: Google is the default Digital Assistant
-     *    (required by MiCTS/direct VIS trigger)
-     *  - ourDefaultAssistant: this app is the default assistant
-     *    (long-press Home/Power path)
-     */
-    private fun getCtsStatus(): Map<String, Boolean> {
-        // Settings.Secure.ASSISTANT / VOICE_INTERACTION_SERVICE are hidden
-        // API constants, so use their literal key names.
-        val assistant = Settings.Secure.getString(
-            contentResolver, "assistant"
-        ) ?: ""
-        val voiceInteraction = Settings.Secure.getString(
-            contentResolver, "voice_interaction_service"
-        ) ?: ""
-        val googlePkg = CircleToSearchTrigger.GOOGLE_PACKAGE
-        val isGoogleDefault = assistant.contains(googlePkg) ||
-            voiceInteraction.contains(googlePkg)
-        val isOursDefault = assistant.contains(packageName) ||
-            voiceInteraction.contains(packageName)
-        return mapOf(
-            "mictsInstalled" to isPackageInstalled(CircleToSearchTrigger.MICTS_PACKAGE),
-            "googleAppInstalled" to isPackageInstalled(googlePkg),
-            "googleDefaultAssistant" to isGoogleDefault,
-            "ourDefaultAssistant" to isOursDefault
-        )
     }
 
     private fun loadInstalledApps(): List<Map<String, String>> {

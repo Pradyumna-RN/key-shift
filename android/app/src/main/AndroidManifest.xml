@@ -8,7 +8,6 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
     <queries>
         <intent>
@@ -114,19 +113,6 @@
              ACTION_SCREEN_OFF / ACTION_SCREEN_ON) is registered dynamically
              by PowerButtonAccessibilityService: manifest receivers don't
              receive implicit screen broadcasts on Android 8+. -->
-
-        <!-- Notification listener access is used to unlock Do Not Disturb
-             policy access on OEM skins (e.g. Vivo/OriginOS) that do not list
-             apps with only ACCESS_NOTIFICATION_POLICY. -->
-        <service
-            android:name=".KeyShiftNotificationListener"
-            android:label="@string/app_name"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
 
         <service
             android:name=".AssistantSessionService"
