@@ -440,17 +440,45 @@ object ActionExecutor {
         ShortcutActions.RINGER_VIBRATE -> setRingerMode(context, AudioManager.RINGER_MODE_VIBRATE, "Vibrate")
         ShortcutActions.RINGER_RING -> setRingerMode(context, AudioManager.RINGER_MODE_NORMAL, "Ring")
         ShortcutActions.RINGER_SILENT -> setRingerMode(context, AudioManager.RINGER_MODE_SILENT, "Silent")
-        ShortcutActions.CHANGE_RINGER -> {
-            val mode = when (param?.lowercase()?.trim()) {
+        ShortcutActions.CHANGE_RINGER -> changeRinger(context, param)
+        else -> "Unknown ringer action: $action"
+    }
+
+    /**
+     * Change ringer mode for one selected mode, or cycles through the
+     * selected modes when several are chosen. [param] is a comma-separated
+     * list (e.g. "silent" or "ring,vibrate,silent"); a single legacy value
+     * such as "vibrate" keeps setting that mode directly.
+     */
+    private fun changeRinger(context: Context, param: String?): String {
+        if (param.isNullOrBlank()) {
+            return "No ringer mode selected (ring / vibrate / silent)"
+        }
+        val modes = mutableListOf<Pair<Int, String>>()
+        for (raw in param.lowercase().split(',', '+', ';')) {
+            val token = raw.trim()
+            if (token.isEmpty()) continue
+            val pair = when (token) {
                 "ring", "normal" -> AudioManager.RINGER_MODE_NORMAL to "Ring"
                 "vibrate" -> AudioManager.RINGER_MODE_VIBRATE to "Vibrate"
                 "silent", "mute" -> AudioManager.RINGER_MODE_SILENT to "Silent"
-                null, "" -> return "No ringer mode selected (ring / vibrate / silent)"
-                else -> return "Unknown ringer mode: $param (use ring / vibrate / silent)"
+                else -> return "Unknown ringer mode: $token (use ring / vibrate / silent)"
             }
-            setRingerMode(context, mode.first, mode.second)
+            if (pair !in modes) modes.add(pair)
         }
-        else -> "Unknown ringer action: $action"
+        if (modes.isEmpty()) {
+            return "No ringer mode selected (ring / vibrate / silent)"
+        }
+        if (modes.size == 1) {
+            val (mode, label) = modes.first()
+            return setRingerMode(context, mode, label)
+        }
+        // Multiple modes: cycle in the stored order with a per-selection
+        // persisted index (same stale-mode guard as cycleRinger).
+        val key = "change_ringer_index_" +
+            modes.joinToString("_") { it.second.lowercase() }
+        val (mode, label) = modes[ShortcutStore.nextIndexFor(context, key, modes.size)]
+        return setRingerMode(context, mode, "$label (cycled)")
     }
 
     /**

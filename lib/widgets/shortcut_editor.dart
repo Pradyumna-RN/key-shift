@@ -551,49 +551,88 @@ class _ShortcutEditorState extends State<ShortcutEditor> {
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(
                                     18, 12, 18, 14),
-                                child: Wrap(
-                                  spacing: 10,
-                                  runSpacing: 8,
-                                  children:
-                                      const ['ring', 'vibrate', 'silent'].map(
-                                    (mode) {
-                                      final selected =
-                                          _paramCtrl.text.trim().toLowerCase() ==
-                                              mode;
-                                      return BouncingPressable(
-                                        scaleTarget: 0.97,
-                                        onTap: () {
-                                          HapticFeedback.selectionClick();
-                                          setState(
-                                              () => _paramCtrl.text = mode);
-                                        },
-                                        child: Container(
-                                          padding:
-                                              const EdgeInsets.symmetric(
-                                                  horizontal: 18,
-                                                  vertical: 10),
-                                          decoration: BoxDecoration(
-                                            color: selected
-                                                ? KeyShiftColors.lime
-                                                : KeyShiftColors.bg,
-                                            borderRadius:
-                                                BorderRadius.circular(12),
-                                          ),
-                                          child: Text(
-                                            mode[0].toUpperCase() +
-                                                mode.substring(1),
-                                            style: TextStyle(
-                                              fontSize: 15,
-                                              fontWeight: FontWeight.w700,
-                                              color: selected
-                                                  ? KeyShiftColors.bg
-                                                  : KeyShiftColors.white,
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: [
+                                    Wrap(
+                                      spacing: 10,
+                                      runSpacing: 8,
+                                      children:
+                                          const ['ring', 'vibrate', 'silent']
+                                              .map(
+                                        (mode) {
+                                          final selectedModes = _paramCtrl
+                                              .text
+                                              .trim()
+                                              .toLowerCase()
+                                              .split(',')
+                                              .map((e) => e.trim())
+                                              .where((e) => e.isNotEmpty)
+                                              .toSet();
+                                          final selected =
+                                              selectedModes.contains(mode);
+                                          return BouncingPressable(
+                                            scaleTarget: 0.97,
+                                            onTap: () {
+                                              HapticFeedback.selectionClick();
+                                              setState(() {
+                                                final next = {
+                                                  ...selectedModes,
+                                                };
+                                                if (selected) {
+                                                  next.remove(mode);
+                                                } else {
+                                                  next.add(mode);
+                                                }
+                                                // Keep at least one mode
+                                                // selected.
+                                                if (next.isEmpty) return;
+                                                _paramCtrl.text = const [
+                                                  'ring',
+                                                  'vibrate',
+                                                  'silent',
+                                                ]
+                                                    .where(next.contains)
+                                                    .join(',');
+                                              });
+                                            },
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 18,
+                                                      vertical: 10),
+                                              decoration: BoxDecoration(
+                                                color: selected
+                                                    ? KeyShiftColors.lime
+                                                    : KeyShiftColors.bg,
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                              ),
+                                              child: Text(
+                                                mode[0].toUpperCase() +
+                                                    mode.substring(1),
+                                                style: TextStyle(
+                                                  fontSize: 15,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: selected
+                                                      ? KeyShiftColors.bg
+                                                      : KeyShiftColors.white,
+                                                ),
+                                              ),
                                             ),
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                  ).toList(),
+                                          );
+                                        },
+                                      ).toList(),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    const Text(
+                                      'Select multiple modes to cycle through them.',
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          color: KeyShiftColors.muted),
+                                    ),
+                                  ],
                                 ),
                               )
                             else
@@ -761,6 +800,27 @@ class _ActionPickerSheetState extends State<_ActionPickerSheet> {
   final TextEditingController _search = TextEditingController();
   String _query = '';
 
+  /// Key attached to the currently selected action's row so the list can
+  /// reopen focused on it instead of always starting at the top.
+  final GlobalKey _selectedRowKey = GlobalKey(debugLabel: 'selected-action');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToSelected());
+  }
+
+  void _scrollToSelected() {
+    if (!mounted) return;
+    final rowContext = _selectedRowKey.currentContext;
+    if (rowContext == null) return;
+    Scrollable.ensureVisible(
+      rowContext,
+      alignment: 0.15,
+      duration: Duration.zero,
+    );
+  }
+
   @override
   void dispose() {
     _search.dispose();
@@ -880,25 +940,27 @@ class _ActionPickerSheetState extends State<_ActionPickerSheet> {
                 ),
               ),
             ),
+            // ── Pick an installed app (pinned above the scrolling list) ──
+            if (showPickApp)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+                child: _ActionRow(
+                  icon: Icons.grid_view_rounded,
+                  label: 'Pick an installed app',
+                  selected: appLaunchSelected,
+                  bold: true,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    Navigator.pop(context, 'pick_app');
+                  },
+                ),
+              ),
             // ── List ─────────────────────────────────────────────────
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                 physics: const BouncingScrollPhysics(),
                 children: [
-                  if (showPickApp) ...[
-                    const SizedBox(height: 4),
-                    _ActionRow(
-                      icon: Icons.grid_view_rounded,
-                      label: 'Pick an installed app',
-                      selected: appLaunchSelected,
-                      bold: true,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        Navigator.pop(context, 'pick_app');
-                      },
-                    ),
-                  ],
                   ...kActionGroups.expand((group) {
                     final items =
                         matching.where((a) => a.group == group).toList();
@@ -916,6 +978,9 @@ class _ActionPickerSheetState extends State<_ActionPickerSheet> {
                         ),
                       ),
                       ...items.map((a) => _ActionRow(
+                            key: a.id == widget.selectedAction
+                                ? _selectedRowKey
+                                : null,
                             icon: actionIconFor(a.id),
                             label: a.label,
                             selected: a.id == widget.selectedAction,
@@ -954,6 +1019,7 @@ class _ActionRow extends StatelessWidget {
   final VoidCallback onTap;
 
   const _ActionRow({
+    super.key,
     required this.icon,
     required this.label,
     required this.selected,

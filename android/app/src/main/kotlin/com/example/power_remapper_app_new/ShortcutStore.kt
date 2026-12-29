@@ -265,9 +265,18 @@ object ShortcutStore {
     fun nextRingerIndex(context: Context, count: Int = 3): Int {
         val steps = count.coerceIn(2, 3)
         val key = if (steps == 2) KEY_RINGER_INDEX_2 else KEY_RINGER_INDEX
+        return nextIndexFor(context, key, steps) // 0 = Ring, 1 = Vibrate, 2 = Silent
+    }
+
+    /**
+     * Persisted cycle position under an arbitrary [key] (e.g. one per
+     * user-selected set of ringer modes for Change ringer mode).
+     */
+    fun nextIndexFor(context: Context, key: String, count: Int): Int {
+        if (count <= 0) return 0
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val next = (prefs.getInt(key, -1) + 1) % steps
+        val next = (prefs.getInt(key, -1) + 1) % count
         prefs.edit().putInt(key, next).apply()
-        return next // 0 = Ring, 1 = Vibrate, 2 = Silent
+        return next
     }
 }
