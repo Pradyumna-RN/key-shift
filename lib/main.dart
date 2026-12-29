@@ -386,7 +386,7 @@ class _KeyShiftHomeScreenState extends State<KeyShiftHomeScreen>
                                 Text(
                                   granted
                                       ? 'Granted — Silent / ringer cycling works'
-                                      : 'Optional on some phones',
+                                      : 'Required for true Silent (Do Not Disturb access)',
                                   style: const TextStyle(
                                       fontSize: 13,
                                       color: KeyShiftColors.muted),

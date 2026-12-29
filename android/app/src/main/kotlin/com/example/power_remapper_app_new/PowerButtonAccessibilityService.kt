@@ -137,10 +137,18 @@ class PowerButtonAccessibilityService : AccessibilityService() {
     private var pendingPowerShortcut: ShortcutConfig? = null
     private var pendingPowerDetectedAt = 0L
 
+    /** Best-effort state of the notification/quick-settings shade for toggle actions. */
+    @Volatile
+    var shadeExpanded: Boolean = false
+        private set
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         val info = serviceInfo ?: AccessibilityServiceInfo()
-        info.flags = info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+        info.flags = info.flags or
+            AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS or
+            AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+            AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
         info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
         info.notificationTimeout = 10
@@ -741,6 +749,16 @@ class PowerButtonAccessibilityService : AccessibilityService() {
             .replace('\n', ' ')
             .take(160)
         recordWindowEvent(pkg, cls, text)
+        if (pkg == "com.android.systemui" && (
+            cls.contains("NotificationShade", true) ||
+                cls.contains("NotificationPanel", true) ||
+                cls.contains("QuickSettings", true) ||
+                (cls.contains("StatusBarWindow", true) && text.isNotEmpty())
+        )) {
+            shadeExpanded = true
+        } else if (pkg != "com.android.systemui" && pkg.isNotEmpty()) {
+            shadeExpanded = false
+        }
         if (isVivoPowerMenu(pkg, cls, text)) {
             handlePowerMenuWindow()
             return

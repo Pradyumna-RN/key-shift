@@ -17,6 +17,7 @@ import android.media.session.MediaSessionManager
 import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -26,6 +27,8 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import org.json.JSONObject
@@ -279,18 +282,18 @@ object ActionExecutor {
             }
 
             // ── Keyboard ─────────────────────────────────────────────
-            // Text-editing actions were removed from the picker because they
-            // need window-content access (which Vivo disables on Settings).
-            // Aliases remain for shortcuts saved earlier, best-effort only.
-            ShortcutActions.CUT -> ctrlKey(KeyEvent.KEYCODE_X, "Cut")
-            ShortcutActions.COPY -> ctrlKey(KeyEvent.KEYCODE_C, "Copy")
-            ShortcutActions.PASTE -> ctrlKey(KeyEvent.KEYCODE_V, "Paste")
-            ShortcutActions.SELECT_ALL -> ctrlKey(KeyEvent.KEYCODE_A, "Select all")
-            ShortcutActions.SELECT_WORD -> selectWordKey("Select word")
-            ShortcutActions.MOVE_CURSOR -> globalAction(
-                AccessibilityServiceConst.GLOBAL_ACTION_DPAD_RIGHT, "Moved cursor"
+            ShortcutActions.CUT -> textNodeAction(AccessibilityNodeInfo.ACTION_CUT, KeyEvent.KEYCODE_X, "Cut")
+            ShortcutActions.COPY -> textNodeAction(AccessibilityNodeInfo.ACTION_COPY, KeyEvent.KEYCODE_C, "Copy")
+            ShortcutActions.PASTE -> textNodeAction(AccessibilityNodeInfo.ACTION_PASTE, KeyEvent.KEYCODE_V, "Paste")
+            ShortcutActions.SELECT_ALL -> selectAllAction("Select all")
+            ShortcutActions.SELECT_WORD -> selectWordAction("Select word")
+            ShortcutActions.MOVE_CURSOR -> movementAction(
+                forward = true,
+                granularity = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER,
+                fallbackKey = KeyEvent.KEYCODE_DPAD_RIGHT,
+                label = "Moved cursor",
             )
-            ShortcutActions.KEYBOARD_ENTER -> injectKey(KeyEvent.KEYCODE_ENTER, 0, "Enter/send")
+            ShortcutActions.KEYBOARD_ENTER -> imeEnterAction("Enter/send")
             ShortcutActions.TOGGLE_KEYBOARD -> keyboardControl(context, KeyboardControlActivity.MODE_TOGGLE)
             ShortcutActions.SHOW_KEYBOARD -> keyboardControl(context, KeyboardControlActivity.MODE_SHOW)
             ShortcutActions.HIDE_KEYBOARD -> keyboardControl(context, KeyboardControlActivity.MODE_HIDE)
@@ -489,7 +492,7 @@ object ActionExecutor {
         return when {
             !applied -> "FAILED to set $label mode"
             silent && !policyGranted ->
-                "$label mode set (ring/notification muted; grant Notification access for full silence)"
+                "$label mode set (ring/notification muted; grant Do Not Disturb access for full silence)"
             else -> "$label mode set"
         }
     }
@@ -507,6 +510,8 @@ object ActionExecutor {
             .apply()
         runCatching { audio.setStreamVolume(AudioManager.STREAM_RING, 0, 0) }
         runCatching { audio.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 0, 0) }
+        runCatching { audio.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_MUTE, 0) }
+        runCatching { audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0) }
     }
 
     /** Restore stream volumes that were muted for Silent (if any). */
@@ -515,6 +520,8 @@ object ActionExecutor {
         val ringVol = prefs.getInt(KEY_SILENT_RING_VOL, -1)
         val notifVol = prefs.getInt(KEY_SILENT_NOTIF_VOL, -1)
         if (ringVol < 0 && notifVol < 0) return
+        runCatching { audio.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_UNMUTE, 0) }
+        runCatching { audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0) }
         runCatching { audio.setStreamVolume(AudioManager.STREAM_RING, ringVol, 0) }
         runCatching { audio.setStreamVolume(AudioManager.STREAM_NOTIFICATION, notifVol, 0) }
         prefs.edit()
@@ -544,19 +551,76 @@ object ActionExecutor {
     @Volatile
     private var lastShadeOpen = false
 
+    /** True when the notification/quick-settings shade is currently open. */
+    fun isShadeExpanded(): Boolean {
+        val service = accessibilityService ?: return lastShadeOpen
+        if (service.shadeExpanded) return true
+        val detected = runCatching {
+            service.windows.orEmpty().any { window ->
+                if (window.type != AccessibilityWindowInfo.TYPE_SYSTEM) return@any false
+                val root = window.root ?: return@any false
+                val cls = try {
+                    root.className?.toString().orEmpty()
+                } finally {
+                    root.recycle()
+                }
+                cls.contains("NotificationShade", true) ||
+                    cls.contains("NotificationPanel", true) ||
+                    cls.contains("QuickSettings", true) ||
+                    cls.contains("StatusBarWindow", true)
+            }
+        }.getOrDefault(false)
+        return detected || lastShadeOpen
+    }
+
     private fun toggleShade(expandAction: Int, label: String): String {
-        return if (lastShadeOpen) {
-            val result = globalAction(
-                AccessibilityServiceConst.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE,
-                "Closed $label",
-            )
-            if (result.startsWith("Closed")) lastShadeOpen = false
-            result
+        val service = accessibilityService ?: return "FAILED: accessibility service not bound"
+        return if (isShadeExpanded()) {
+            val dismissed = service.performGlobalAction(
+                AccessibilityServiceConst.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE
+            ) || collapseShadeByNode(service)
+            if (dismissed) {
+                lastShadeOpen = false
+                "Closed $label"
+            } else {
+                "FAILED: dismiss shade refused"
+            }
         } else {
             val result = globalAction(expandAction, "Expanded $label")
             if (result.startsWith("Expanded")) lastShadeOpen = true
             result
         }
+    }
+
+    /** OEM fallback: collapse the shade via an accessibility ACTION_COLLAPSE node. */
+    private fun collapseShadeByNode(service: android.accessibilityservice.AccessibilityService): Boolean {
+        return runCatching {
+            val roots = service.windows.orEmpty()
+                .filter { it.type == AccessibilityWindowInfo.TYPE_SYSTEM }
+                .mapNotNull { it.root }
+            roots.any { root ->
+                try {
+                    hasCollapseAction(root)
+                } finally {
+                    root.recycle()
+                }
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun hasCollapseAction(node: AccessibilityNodeInfo): Boolean {
+        if (canPerform(node, AccessibilityNodeInfo.ACTION_COLLAPSE) &&
+            node.performAction(AccessibilityNodeInfo.ACTION_COLLAPSE)
+        ) return true
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            try {
+                if (hasCollapseAction(child)) return true
+            } finally {
+                child.recycle()
+            }
+        }
+        return false
     }
 
     private fun toggleFlashlight(context: Context, force: Boolean?): String {
@@ -630,6 +694,121 @@ object ActionExecutor {
             return "Media key dispatched"
         }
         return "Audio service unavailable"
+    }
+
+    /** Focused editable node, or null when window content is unavailable. */
+    private fun focusedNode(): AccessibilityNodeInfo? {
+        val root = accessibilityService?.rootInActiveWindow ?: return null
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: root.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+        root.recycle()
+        return focused
+    }
+
+    private fun canPerform(node: AccessibilityNodeInfo, actionId: Int): Boolean =
+        node.actionList.any { it.id == actionId }
+
+    /** Supported accessibility action first; hidden key injection only as fallback. */
+    private fun textNodeAction(action: Int, fallbackKey: Int, label: String): String {
+        val node = focusedNode() ?: return ctrlKey(fallbackKey, label)
+        return try {
+            if (canPerform(node, action) && node.performAction(action)) label
+            else ctrlKey(fallbackKey, label)
+        } catch (e: Exception) {
+            ctrlKey(fallbackKey, label)
+        } finally {
+            node.recycle()
+        }
+    }
+
+    private fun selectAllAction(label: String): String {
+        val node = focusedNode() ?: return ctrlKey(KeyEvent.KEYCODE_A, label)
+        return try {
+            val action = AccessibilityNodeInfo.ACTION_SET_SELECTION
+            val args = Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, Int.MAX_VALUE)
+            }
+            if (canPerform(node, action) && node.performAction(action, args)) label
+            else ctrlKey(KeyEvent.KEYCODE_A, label)
+        } catch (e: Exception) {
+            ctrlKey(KeyEvent.KEYCODE_A, label)
+        } finally {
+            node.recycle()
+        }
+    }
+
+    private fun movementAction(
+        forward: Boolean,
+        granularity: Int,
+        fallbackKey: Int,
+        label: String,
+    ): String {
+        val node = focusedNode() ?: return injectKey(fallbackKey, 0, label)
+        return try {
+            val action = if (forward) {
+                AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY
+            } else {
+                AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY
+            }
+            val args = Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, granularity)
+                putBoolean(AccessibilityNodeInfo.ACTION_ARGUMENT_EXTEND_SELECTION_BOOLEAN, false)
+            }
+            if (canPerform(node, action) && node.performAction(action, args)) label
+            else injectKey(fallbackKey, 0, label)
+        } catch (e: Exception) {
+            injectKey(fallbackKey, 0, label)
+        } finally {
+            node.recycle()
+        }
+    }
+
+    private fun selectWordAction(label: String): String {
+        val node = focusedNode() ?: return selectWordKey(label)
+        return try {
+            val prev = AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY
+            val next = AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY
+            val prevArgs = Bundle().apply {
+                putInt(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT,
+                    AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD,
+                )
+                putBoolean(AccessibilityNodeInfo.ACTION_ARGUMENT_EXTEND_SELECTION_BOOLEAN, false)
+            }
+            val nextArgs = Bundle().apply {
+                putInt(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT,
+                    AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD,
+                )
+                putBoolean(AccessibilityNodeInfo.ACTION_ARGUMENT_EXTEND_SELECTION_BOOLEAN, true)
+            }
+            if (canPerform(node, prev) && canPerform(node, next) &&
+                node.performAction(prev, prevArgs) && node.performAction(next, nextArgs)
+            ) label else selectWordKey(label)
+        } catch (e: Exception) {
+            selectWordKey(label)
+        } finally {
+            node.recycle()
+        }
+    }
+
+    private fun imeEnterAction(label: String): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val node = focusedNode()
+            if (node != null) {
+                return try {
+                    val id = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
+                    if (canPerform(node, id) && node.performAction(id)) label
+                    else injectKey(KeyEvent.KEYCODE_ENTER, 0, label)
+                } catch (e: Exception) {
+                    injectKey(KeyEvent.KEYCODE_ENTER, 0, label)
+                } finally {
+                    node.recycle()
+                }
+            }
+        }
+        return injectKey(KeyEvent.KEYCODE_ENTER, 0, label)
     }
 
     @SuppressLint("PrivateApi")

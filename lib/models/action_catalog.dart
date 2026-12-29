@@ -108,10 +108,16 @@ const List<ActionDef> kActionCatalog = [
   ActionDef('sleep_wake', 'Lock / wake screen', kGroupInterface),
 
   // Keyboard
+  ActionDef('cut', 'Cut', kGroupKeyboard),
+  ActionDef('copy', 'Copy', kGroupKeyboard),
+  ActionDef('paste', 'Paste', kGroupKeyboard),
   ActionDef('move_cursor', 'Move cursor', kGroupKeyboard),
+  ActionDef('select_word', 'Select word at cursor', kGroupKeyboard),
+  ActionDef('select_all', 'Select all text', kGroupKeyboard),
   ActionDef('toggle_keyboard', 'Toggle keyboard', kGroupKeyboard),
   ActionDef('show_keyboard', 'Show keyboard', kGroupKeyboard),
   ActionDef('hide_keyboard', 'Hide keyboard', kGroupKeyboard),
+  ActionDef('keyboard_enter', 'Keyboard enter/send', kGroupKeyboard),
   ActionDef('switch_keyboard', 'Switch keyboard', kGroupKeyboard),
   ActionDef('cycle_keyboard_language', 'Cycle keyboard language', kGroupKeyboard),
   ActionDef('cycle_keyboards', 'Cycle through keyboards', kGroupKeyboard),

@@ -93,10 +93,16 @@ object ActionCatalog {
         ActionDef(ShortcutActions.SLEEP_WAKE, "Lock / wake screen", GROUP_INTERFACE),
 
         // Keyboard
+        ActionDef(ShortcutActions.CUT, "Cut", GROUP_KEYBOARD),
+        ActionDef(ShortcutActions.COPY, "Copy", GROUP_KEYBOARD),
+        ActionDef(ShortcutActions.PASTE, "Paste", GROUP_KEYBOARD),
         ActionDef(ShortcutActions.MOVE_CURSOR, "Move cursor", GROUP_KEYBOARD),
+        ActionDef(ShortcutActions.SELECT_WORD, "Select word at cursor", GROUP_KEYBOARD),
+        ActionDef(ShortcutActions.SELECT_ALL, "Select all text", GROUP_KEYBOARD),
         ActionDef(ShortcutActions.TOGGLE_KEYBOARD, "Toggle keyboard", GROUP_KEYBOARD),
         ActionDef(ShortcutActions.SHOW_KEYBOARD, "Show keyboard", GROUP_KEYBOARD),
         ActionDef(ShortcutActions.HIDE_KEYBOARD, "Hide keyboard", GROUP_KEYBOARD),
+        ActionDef(ShortcutActions.KEYBOARD_ENTER, "Keyboard enter/send", GROUP_KEYBOARD),
         ActionDef(ShortcutActions.SWITCH_KEYBOARD, "Switch keyboard", GROUP_KEYBOARD),
         ActionDef(ShortcutActions.CYCLE_KEYBOARD_LANGUAGE, "Cycle keyboard language", GROUP_KEYBOARD),
         ActionDef(ShortcutActions.CYCLE_KEYBOARDS, "Cycle through keyboards", GROUP_KEYBOARD),
