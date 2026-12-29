@@ -247,29 +247,3 @@ class ShortcutCollection {
         'shortcuts': shortcuts.map((s) => s.toJson()).toList(),
       });
 }
-
-/// Default demo shortcuts matching the reference mockup, installed on first
-/// launch so the user immediately sees how multiple shortcuts work.
-List<Shortcut> defaultShortcuts() => [
-      const Shortcut(
-        id: 'default_long_power',
-        name: 'Long Power',
-        mode: kModeSingleLong,
-        keys: [kKeyPower],
-        action: kActionOpenApp,
-      ),
-      const Shortcut(
-        id: 'default_short_volup_power',
-        name: 'Short Vol Up + Power',
-        mode: kModeShortTogether,
-        keys: [kKeyVolUp, kKeyPower],
-        action: kActionScreenshot,
-      ),
-      const Shortcut(
-        id: 'default_long_volup_voldown',
-        name: 'Long Vol Up + Down',
-        mode: kModeLongTogether,
-        keys: [kKeyVolUp, kKeyVolDown],
-        action: kActionCycleRinger,
-      ),
-    ];

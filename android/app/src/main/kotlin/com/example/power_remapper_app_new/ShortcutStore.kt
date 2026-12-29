@@ -184,37 +184,12 @@ object ShortcutStore {
         return load(context)
     }
 
-    private fun defaults(): List<ShortcutConfig> = listOf(
-        ShortcutConfig(
-            id = "default_long_power",
-            name = "Long Power",
-            mode = ShortcutModes.SINGLE_LONG,
-            keys = listOf(TriggerKeys.POWER),
-            action = ShortcutActions.OPEN_APP,
-        ),
-        ShortcutConfig(
-            id = "default_short_volup_power",
-            name = "Short Vol Up + Power",
-            mode = ShortcutModes.SHORT_TOGETHER,
-            keys = listOf(TriggerKeys.VOLUME_UP, TriggerKeys.POWER),
-            action = ShortcutActions.SCREENSHOT,
-        ),
-        ShortcutConfig(
-            id = "default_long_volup_voldown",
-            name = "Long Vol Up + Down",
-            mode = ShortcutModes.LONG_TOGETHER,
-            keys = listOf(TriggerKeys.VOLUME_UP, TriggerKeys.VOLUME_DOWN),
-            action = ShortcutActions.CYCLE_RINGER,
-        ),
-    )
-
     private fun load(context: Context): List<ShortcutConfig> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (!prefs.contains(KEY_SHORTCUTS)) {
-            // First launch: seed the three example shortcuts from the design.
-            val initial = defaults()
-            saveShortcuts(context, initial)
-            return initial
+            // Fresh install: start with no shortcuts.
+            saveShortcuts(context, emptyList())
+            return emptyList()
         }
         val json = prefs.getString(KEY_SHORTCUTS, EMPTY_JSON) ?: EMPTY_JSON
         val list = try {

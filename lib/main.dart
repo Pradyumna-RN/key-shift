@@ -295,7 +295,8 @@ class _KeyShiftHomeScreenState extends State<KeyShiftHomeScreen>
                         color: KeyShiftColors.white)),
                 const SizedBox(height: 14),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 14),
                   decoration: BoxDecoration(
                     color: KeyShiftColors.bg,
                     borderRadius: BorderRadius.circular(16),
