@@ -25,6 +25,7 @@ const String kActionVibrate = 'ringer_vibrate';
 const String kActionSilent = 'ringer_silent';
 const String kActionRing = 'ringer_ring';
 const String kActionCycleRinger = 'cycle_ringer';
+const String kActionChangeRinger = 'change_ringer';
 const String kActionCircleToSearch = 'circle_to_search';
 
 // ── Keys (must match TriggerKeys.kt) ─────────────────────────────────────────

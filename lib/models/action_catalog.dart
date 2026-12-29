@@ -48,8 +48,7 @@ const List<ActionDef> kActionCatalog = [
   ActionDef('open_url', 'Open URL', kGroupApps, paramHint: 'https://...'),
   ActionDef('send_intent', 'Send intent', kGroupApps,
       paramHint: 'android.intent.action...'),
-  ActionDef('launch_voice_assistant', 'Voice assistant', kGroupApps),
-  ActionDef('launch_device_assistant', 'Device assistant', kGroupApps),
+  ActionDef('launch_voice_assistant', 'System voice assistant', kGroupApps),
   ActionDef('open_camera', 'Open camera', kGroupApps),
   ActionDef('open_settings', 'Open settings', kGroupApps),
 
@@ -70,11 +69,11 @@ const List<ActionDef> kActionCatalog = [
   ActionDef('flashlight_brightness', 'Change flashlight brightness', kGroupFlashlight),
 
   // Volume
-  ActionDef('volume_up', 'Volume up', kGroupVolume),
-  ActionDef('volume_down', 'Volume down', kGroupVolume),
-  ActionDef('show_volume_dialog', 'Show volume dialog', kGroupVolume),
-  ActionDef('increase_stream', 'Increase stream', kGroupVolume),
-  ActionDef('decrease_stream', 'Decrease stream', kGroupVolume),
+  ActionDef('volume_up', 'Volume up (with slider)', kGroupVolume),
+  ActionDef('volume_down', 'Volume down (with slider)', kGroupVolume),
+  ActionDef('show_volume_dialog', 'Show media volume dialog', kGroupVolume),
+  ActionDef('increase_stream', 'Increase media volume (silent)', kGroupVolume),
+  ActionDef('decrease_stream', 'Decrease media volume (silent)', kGroupVolume),
   ActionDef('cycle_ringer', 'Cycle ringer modes (Normal, Vibrate, Silent)', kGroupVolume),
   ActionDef('change_ringer', 'Change ringer mode', kGroupVolume,
       paramHint: 'ring / vibrate / silent'),
@@ -96,42 +95,23 @@ const List<ActionDef> kActionCatalog = [
   // Media
   ActionDef('play_sound', 'Play sound', kGroupMedia),
   ActionDef('media_pause', 'Pause media playback', kGroupMedia),
-  ActionDef('media_pause_app', 'Pause media playback for an app', kGroupMedia),
   ActionDef('media_resume', 'Resume media playback', kGroupMedia),
-  ActionDef('media_resume_app', 'Resume media playback for an app', kGroupMedia),
   ActionDef('media_play_pause', 'Play/Pause media playback', kGroupMedia),
-  ActionDef('media_play_pause_app', 'Play/Pause media playback for an app', kGroupMedia),
   ActionDef('media_next', 'Next track', kGroupMedia),
-  ActionDef('media_next_app', 'Next track for an app', kGroupMedia),
   ActionDef('media_previous', 'Previous track', kGroupMedia),
-  ActionDef('media_previous_app', 'Previous track for an app', kGroupMedia),
   ActionDef('media_fast_forward', 'Fast forward', kGroupMedia),
-  ActionDef('media_fast_forward_app', 'Fast forward for an app', kGroupMedia),
   ActionDef('media_rewind', 'Rewind', kGroupMedia),
-  ActionDef('media_rewind_app', 'Rewind for an app', kGroupMedia),
   ActionDef('media_stop', 'Stop media', kGroupMedia),
-  ActionDef('media_stop_app', 'Stop media for an app', kGroupMedia),
-  ActionDef('media_step_forward', 'Step media forward', kGroupMedia),
-  ActionDef('media_step_forward_app', 'Step media forward for an app', kGroupMedia),
-  ActionDef('media_step_backward', 'Step media backward', kGroupMedia),
-  ActionDef('media_step_backward_app', 'Step media backward for an app', kGroupMedia),
 
   // Interface
   ActionDef('lock_device', 'Lock device', kGroupInterface),
-  ActionDef('sleep_wake', 'Sleep/wake device', kGroupInterface),
-  ActionDef('secure_lock', 'Secure lock device', kGroupInterface),
+  ActionDef('sleep_wake', 'Lock / wake screen', kGroupInterface),
 
   // Keyboard
-  ActionDef('cut', 'Cut', kGroupKeyboard),
-  ActionDef('copy', 'Copy', kGroupKeyboard),
-  ActionDef('paste', 'Paste', kGroupKeyboard),
   ActionDef('move_cursor', 'Move cursor', kGroupKeyboard),
-  ActionDef('select_word', 'Select word at cursor', kGroupKeyboard),
-  ActionDef('select_all', 'Select all text', kGroupKeyboard),
   ActionDef('toggle_keyboard', 'Toggle keyboard', kGroupKeyboard),
   ActionDef('show_keyboard', 'Show keyboard', kGroupKeyboard),
   ActionDef('hide_keyboard', 'Hide keyboard', kGroupKeyboard),
-  ActionDef('keyboard_enter', 'Keyboard enter/send', kGroupKeyboard),
   ActionDef('switch_keyboard', 'Switch keyboard', kGroupKeyboard),
   ActionDef('cycle_keyboard_language', 'Cycle keyboard language', kGroupKeyboard),
   ActionDef('cycle_keyboards', 'Cycle through keyboards', kGroupKeyboard),
@@ -143,7 +123,6 @@ const List<ActionDef> kActionCatalog = [
   // Notifications
   ActionDef('show_message', 'Show on-screen message', kGroupNotifications,
       paramHint: 'Message text'),
-  ActionDef('vibrate', 'Vibrate', kGroupNotifications),
 
   // Special
   ActionDef('do_nothing', 'Do nothing', kGroupSpecial),

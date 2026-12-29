@@ -173,6 +173,7 @@ object ShortcutStore {
     private const val KEY_SHORTCUTS = "shortcuts_json"
     private const val KEY_PAUSED = "shortcuts_paused"
     private const val KEY_RINGER_INDEX = "ringer_cycle_index"
+    private const val KEY_RINGER_INDEX_2 = "ringer_cycle_2_index"
     const val EMPTY_JSON = "{\"shortcuts\":[]}"
 
     @Volatile
@@ -256,10 +257,17 @@ object ShortcutStore {
             .commit()
     }
 
-    fun nextRingerIndex(context: Context): Int {
+    /**
+     * Persisted ringer-cycle position so OEMs that report a stale
+     * [AudioManager.getRingerMode] cannot trap the cycle on one mode.
+     * [count] is 3 for Normal/Vibrate/Silent or 2 for Normal/Vibrate.
+     */
+    fun nextRingerIndex(context: Context, count: Int = 3): Int {
+        val steps = count.coerceIn(2, 3)
+        val key = if (steps == 2) KEY_RINGER_INDEX_2 else KEY_RINGER_INDEX
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val next = (prefs.getInt(KEY_RINGER_INDEX, -1) + 1) % 3
-        prefs.edit().putInt(KEY_RINGER_INDEX, next).apply()
+        val next = (prefs.getInt(key, -1) + 1) % steps
+        prefs.edit().putInt(key, next).apply()
         return next // 0 = Ring, 1 = Vibrate, 2 = Silent
     }
 }

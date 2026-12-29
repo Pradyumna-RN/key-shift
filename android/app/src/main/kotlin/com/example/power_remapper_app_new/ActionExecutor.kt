@@ -1,6 +1,7 @@
 package com.example.power_remapper_app_new
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -39,10 +40,21 @@ object ActionExecutor {
     private const val KEY_TORCH_ON = "torch_on"
     private const val KEY_TORCH_LEVEL = "torch_level"
     private const val KEY_VARIABLES = "variables_json"
+    private const val KEY_SILENT_RING_VOL = "silent_ring_vol"
+    private const val KEY_SILENT_NOTIF_VOL = "silent_notif_vol"
     const val KEY_VIBRATE_ON_TRIGGER = "vibrate_on_trigger"
 
     @Volatile
     var accessibilityService: PowerButtonAccessibilityService? = null
+
+    /**
+     * The phone's visible activity, if any. Ringer actions triggered from the
+     * accessibility service reuse it so the Android 17 background audio
+     * hardening is satisfied without launching a second activity (which
+     * causes a visible screen flash).
+     */
+    @Volatile
+    var currentActivity: Activity? = null
 
     @Volatile
     private var lastExecuteMs = 0L
@@ -142,10 +154,10 @@ object ActionExecutor {
                 if (launchIntent(context, Intent("android.intent.action.VOICE_ASSIST").apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     })) "Voice assistant launched" else "FAILED to launch voice assistant"
+            // Same OS default assistant as LAUNCH_VOICE_ASSISTANT; kept as an
+            // alias for shortcuts saved before the duplicate was removed.
             ShortcutActions.LAUNCH_DEVICE_ASSISTANT ->
-                if (launchIntent(context, Intent(Intent.ACTION_ASSIST).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    })) "Device assistant launched" else "FAILED to launch assistant"
+                runAction(context, s.copy(action = ShortcutActions.LAUNCH_VOICE_ASSISTANT))
             ShortcutActions.OPEN_CAMERA -> {
                 val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -165,14 +177,14 @@ object ActionExecutor {
             ShortcutActions.EXPAND_NOTIFICATIONS -> globalAction(
                 AccessibilityServiceConst.GLOBAL_ACTION_NOTIFICATIONS, "Expanded notifications"
             )
-            ShortcutActions.TOGGLE_NOTIFICATIONS -> globalAction(
-                AccessibilityServiceConst.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE, "Toggled notifications"
+            ShortcutActions.TOGGLE_NOTIFICATIONS -> toggleShade(
+                AccessibilityServiceConst.GLOBAL_ACTION_NOTIFICATIONS, "notifications"
             )
             ShortcutActions.EXPAND_QUICK_SETTINGS -> globalAction(
                 AccessibilityServiceConst.GLOBAL_ACTION_QUICK_SETTINGS, "Expanded quick settings"
             )
-            ShortcutActions.TOGGLE_QUICK_SETTINGS -> globalAction(
-                AccessibilityServiceConst.GLOBAL_ACTION_QUICK_SETTINGS, "Toggled quick settings"
+            ShortcutActions.TOGGLE_QUICK_SETTINGS -> toggleShade(
+                AccessibilityServiceConst.GLOBAL_ACTION_QUICK_SETTINGS, "quick settings"
             )
             ShortcutActions.GO_BACK -> globalAction(
                 AccessibilityServiceConst.GLOBAL_ACTION_BACK, "Went back"
@@ -203,19 +215,12 @@ object ActionExecutor {
             ShortcutActions.SHOW_VOLUME_DIALOG -> adjustVolume(context, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI, "Volume dialog")
             ShortcutActions.INCREASE_STREAM -> adjustVolume(context, AudioManager.ADJUST_RAISE, 0, "Stream increased")
             ShortcutActions.DECREASE_STREAM -> adjustVolume(context, AudioManager.ADJUST_LOWER, 0, "Stream decreased")
-            ShortcutActions.CYCLE_RINGER -> cycleRinger(context, 3)
-            ShortcutActions.CYCLE_RINGER_NORMAL_VIBRATE -> cycleRinger(context, 2)
-            ShortcutActions.RINGER_VIBRATE -> setRingerMode(context, AudioManager.RINGER_MODE_VIBRATE, "Vibrate")
-            ShortcutActions.RINGER_RING -> setRingerMode(context, AudioManager.RINGER_MODE_NORMAL, "Ring")
-            ShortcutActions.RINGER_SILENT -> setRingerMode(context, AudioManager.RINGER_MODE_SILENT, "Silent")
-            ShortcutActions.CHANGE_RINGER -> {
-                val mode = when (p?.lowercase()?.trim()) {
-                    "vibrate" -> AudioManager.RINGER_MODE_VIBRATE to "Vibrate"
-                    "silent", "mute" -> AudioManager.RINGER_MODE_SILENT to "Silent"
-                    else -> AudioManager.RINGER_MODE_NORMAL to "Ring"
-                }
-                setRingerMode(context, mode.first, mode.second)
-            }
+            ShortcutActions.CYCLE_RINGER,
+            ShortcutActions.CYCLE_RINGER_NORMAL_VIBRATE,
+            ShortcutActions.CHANGE_RINGER,
+            ShortcutActions.RINGER_VIBRATE,
+            ShortcutActions.RINGER_RING,
+            ShortcutActions.RINGER_SILENT -> runRingerAction(context, s)
             ShortcutActions.UNMUTE_VOLUME -> adjustVolume(context, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI, "Unmuted")
             ShortcutActions.MUTE_VOLUME -> adjustVolume(context, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI, "Muted")
             ShortcutActions.TOGGLE_MUTE -> adjustVolume(context, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI, "Toggled mute")
@@ -238,59 +243,60 @@ object ActionExecutor {
                 }
                 "Played sound"
             }
-            ShortcutActions.MEDIA_PAUSE -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_PAUSE, null)
-            ShortcutActions.MEDIA_PAUSE_APP -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_PAUSE, pkg)
-            ShortcutActions.MEDIA_RESUME -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY, null)
-            ShortcutActions.MEDIA_RESUME_APP -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY, pkg)
-            ShortcutActions.MEDIA_PLAY_PAUSE -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, null)
-            ShortcutActions.MEDIA_PLAY_PAUSE_APP -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, pkg)
-            ShortcutActions.MEDIA_NEXT -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT, null)
-            ShortcutActions.MEDIA_NEXT_APP -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT, pkg)
-            ShortcutActions.MEDIA_PREVIOUS -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS, null)
-            ShortcutActions.MEDIA_PREVIOUS_APP -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS, pkg)
-            ShortcutActions.MEDIA_FAST_FORWARD -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, null)
-            ShortcutActions.MEDIA_FAST_FORWARD_APP -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, pkg)
-            ShortcutActions.MEDIA_REWIND -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_REWIND, null)
-            ShortcutActions.MEDIA_REWIND_APP -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_REWIND, pkg)
-            ShortcutActions.MEDIA_STOP -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_STOP, null)
-            ShortcutActions.MEDIA_STOP_APP -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_STOP, pkg)
-            ShortcutActions.MEDIA_STEP_FORWARD -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT, null)
-            ShortcutActions.MEDIA_STEP_FORWARD_APP -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT, pkg)
-            ShortcutActions.MEDIA_STEP_BACKWARD -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS, null)
-            ShortcutActions.MEDIA_STEP_BACKWARD_APP -> mediaKey(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS, pkg)
+            // The _app and step_* variants were removed from the picker; keep
+            // them as aliases so shortcuts saved earlier still work.
+            ShortcutActions.MEDIA_PAUSE, ShortcutActions.MEDIA_PAUSE_APP ->
+                mediaKey(context, KeyEvent.KEYCODE_MEDIA_PAUSE, null)
+            ShortcutActions.MEDIA_RESUME, ShortcutActions.MEDIA_RESUME_APP ->
+                mediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY, null)
+            ShortcutActions.MEDIA_PLAY_PAUSE, ShortcutActions.MEDIA_PLAY_PAUSE_APP ->
+                mediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, null)
+            ShortcutActions.MEDIA_NEXT, ShortcutActions.MEDIA_NEXT_APP,
+            ShortcutActions.MEDIA_STEP_FORWARD, ShortcutActions.MEDIA_STEP_FORWARD_APP ->
+                mediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT, null)
+            ShortcutActions.MEDIA_PREVIOUS, ShortcutActions.MEDIA_PREVIOUS_APP,
+            ShortcutActions.MEDIA_STEP_BACKWARD, ShortcutActions.MEDIA_STEP_BACKWARD_APP ->
+                mediaKey(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS, null)
+            ShortcutActions.MEDIA_FAST_FORWARD, ShortcutActions.MEDIA_FAST_FORWARD_APP ->
+                mediaKey(context, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, null)
+            ShortcutActions.MEDIA_REWIND, ShortcutActions.MEDIA_REWIND_APP ->
+                mediaKey(context, KeyEvent.KEYCODE_MEDIA_REWIND, null)
+            ShortcutActions.MEDIA_STOP, ShortcutActions.MEDIA_STOP_APP ->
+                mediaKey(context, KeyEvent.KEYCODE_MEDIA_STOP, null)
 
             // ── Interface ─────────────────────────────────────────────
-            ShortcutActions.LOCK_DEVICE -> globalAction(
+            ShortcutActions.LOCK_DEVICE, ShortcutActions.SECURE_LOCK -> globalAction(
                 AccessibilityServiceConst.GLOBAL_ACTION_LOCK_SCREEN, "Device locked"
             )
             ShortcutActions.SLEEP_WAKE -> {
                 val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 if (pm?.isInteractive == true) {
-                    globalAction(AccessibilityServiceConst.GLOBAL_ACTION_LOCK_SCREEN, "Device slept")
+                    globalAction(AccessibilityServiceConst.GLOBAL_ACTION_LOCK_SCREEN, "Device locked")
                 } else {
                     wakeScreen(context)
                     "Device woke"
                 }
             }
-            ShortcutActions.SECURE_LOCK -> {
-                val ok = globalAction(AccessibilityServiceConst.GLOBAL_ACTION_LOCK_SCREEN, "Secure lock")
-                ok
-            }
 
             // ── Keyboard ─────────────────────────────────────────────
+            // Text-editing actions were removed from the picker because they
+            // need window-content access (which Vivo disables on Settings).
+            // Aliases remain for shortcuts saved earlier, best-effort only.
             ShortcutActions.CUT -> ctrlKey(KeyEvent.KEYCODE_X, "Cut")
             ShortcutActions.COPY -> ctrlKey(KeyEvent.KEYCODE_C, "Copy")
             ShortcutActions.PASTE -> ctrlKey(KeyEvent.KEYCODE_V, "Paste")
             ShortcutActions.SELECT_ALL -> ctrlKey(KeyEvent.KEYCODE_A, "Select all")
             ShortcutActions.SELECT_WORD -> selectWordKey("Select word")
-            ShortcutActions.MOVE_CURSOR -> injectKey(KeyEvent.KEYCODE_DPAD_RIGHT, 0, "Moved cursor")
+            ShortcutActions.MOVE_CURSOR -> globalAction(
+                AccessibilityServiceConst.GLOBAL_ACTION_DPAD_RIGHT, "Moved cursor"
+            )
             ShortcutActions.KEYBOARD_ENTER -> injectKey(KeyEvent.KEYCODE_ENTER, 0, "Enter/send")
-            ShortcutActions.TOGGLE_KEYBOARD -> toggleKeyboard(context)
-            ShortcutActions.SHOW_KEYBOARD -> keyboardVisibility(context, true)
-            ShortcutActions.HIDE_KEYBOARD -> keyboardVisibility(context, false)
-            ShortcutActions.SWITCH_KEYBOARD -> switchKeyboard(context)
-            ShortcutActions.CYCLE_KEYBOARD_LANGUAGE -> ctrlKey(KeyEvent.KEYCODE_SPACE, "Keyboard language")
-            ShortcutActions.CYCLE_KEYBOARDS -> switchKeyboard(context)
+            ShortcutActions.TOGGLE_KEYBOARD -> keyboardControl(context, KeyboardControlActivity.MODE_TOGGLE)
+            ShortcutActions.SHOW_KEYBOARD -> keyboardControl(context, KeyboardControlActivity.MODE_SHOW)
+            ShortcutActions.HIDE_KEYBOARD -> keyboardControl(context, KeyboardControlActivity.MODE_HIDE)
+            ShortcutActions.SWITCH_KEYBOARD -> keyboardControl(context, KeyboardControlActivity.MODE_SWITCH)
+            ShortcutActions.CYCLE_KEYBOARD_LANGUAGE -> keyboardControl(context, KeyboardControlActivity.MODE_CYCLE_LANGUAGE)
+            ShortcutActions.CYCLE_KEYBOARDS -> keyboardControl(context, KeyboardControlActivity.MODE_CYCLE_KEYBOARDS)
 
             // ── Phone ────────────────────────────────────────────────
             ShortcutActions.START_CALL -> {
@@ -346,6 +352,7 @@ object ActionExecutor {
         const val GLOBAL_ACTION_LOCK_SCREEN = 8
         const val GLOBAL_ACTION_TAKE_SCREENSHOT = 9
         const val GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE = 15
+        const val GLOBAL_ACTION_DPAD_RIGHT = 19
     }
 
     private fun globalAction(action: Int, okLabel: String): String {
@@ -391,39 +398,165 @@ object ActionExecutor {
         return if (mute) "Microphone muted" else "Microphone unmuted"
     }
 
+    /**
+     * Ringer/volume APIs are silently ignored on Android 17+ when called from
+     * a background service. When triggered from the accessibility service,
+     * hop through a transparent foreground activity first.
+     */
+    private fun runRingerAction(context: Context, s: ShortcutConfig): String {
+        val act = (context as? Activity) ?: ActionExecutor.currentActivity
+        if (act != null) {
+            return applyRingerAction(act, s.action, s.param)
+        }
+        val intent = Intent(context, RingerControlActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            putExtra(RingerControlActivity.EXTRA_ACTION, s.action)
+            putExtra(RingerControlActivity.EXTRA_PARAM, s.param)
+        }
+        return if (launchIntent(context, intent)) {
+            "Applying ringer action…"
+        } else {
+            "FAILED to apply ringer action"
+        }
+    }
+
+    /** Called by [RingerControlActivity] while visible, and by foreground tests. */
+    fun applyRingerAction(context: Context, action: String, param: String?): String = when (action) {
+        ShortcutActions.CYCLE_RINGER -> cycleRinger(context, 3)
+        ShortcutActions.CYCLE_RINGER_NORMAL_VIBRATE -> cycleRinger(context, 2)
+        ShortcutActions.RINGER_VIBRATE -> setRingerMode(context, AudioManager.RINGER_MODE_VIBRATE, "Vibrate")
+        ShortcutActions.RINGER_RING -> setRingerMode(context, AudioManager.RINGER_MODE_NORMAL, "Ring")
+        ShortcutActions.RINGER_SILENT -> setRingerMode(context, AudioManager.RINGER_MODE_SILENT, "Silent")
+        ShortcutActions.CHANGE_RINGER -> {
+            val mode = when (param?.lowercase()?.trim()) {
+                "ring", "normal" -> AudioManager.RINGER_MODE_NORMAL to "Ring"
+                "vibrate" -> AudioManager.RINGER_MODE_VIBRATE to "Vibrate"
+                "silent", "mute" -> AudioManager.RINGER_MODE_SILENT to "Silent"
+                null, "" -> return "No ringer mode selected (ring / vibrate / silent)"
+                else -> return "Unknown ringer mode: $param (use ring / vibrate / silent)"
+            }
+            setRingerMode(context, mode.first, mode.second)
+        }
+        else -> "Unknown ringer action: $action"
+    }
+
     private fun setRingerMode(context: Context, mode: Int, label: String): String {
         val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             ?: return "Audio service unavailable"
-        audio.setRingerMode(mode)
-        if (mode != AudioManager.RINGER_MODE_SILENT && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            if (nm != null && Settings.Global.getInt(context.contentResolver, "zen_mode", 0) != 0 &&
-                nm.isNotificationPolicyAccessGranted
+        val nm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        } else null
+        val policyGranted = nm?.isNotificationPolicyAccessGranted == true
+        val silent = mode == AudioManager.RINGER_MODE_SILENT
+        var applied = false
+
+        if (silent) {
+            if (policyGranted && nm != null) {
+                // On Android N+ silent mode is coupled to DND; this is the
+                // supported way to enter it and avoids reverting to Vibrate.
+                applied = runCatching {
+                    nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)
+                }.isSuccess
+            } else {
+                // Without Notification policy access, true Silent (== DND
+                // on N+) cannot be set. Best effort: mute the ring and
+                // notification streams so nothing audible is left, and
+                // remember the previous volumes to restore later.
+                muteRingAndNotificationStreams(context, audio)
+                applied = runCatching {
+                    audio.setRingerMode(AudioManager.RINGER_MODE_SILENT)
+                }.isSuccess
+                // OEMs that ignore setRingerMode(SILENT) still get volume 0.
+                runCatching { audio.setStreamVolume(AudioManager.STREAM_RING, 0, 0) }
+                runCatching { audio.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 0, 0) }
+            }
+        } else {
+            // Leaving Silent restores the volumes we muted (if any).
+            restoreRingAndNotificationStreams(context, audio)
+            // Clear DND first so Silent does not immediately snap back.
+            if (policyGranted && nm != null &&
+                Settings.Global.getInt(context.contentResolver, "zen_mode", 0) != 0
             ) {
                 runCatching { nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL) }
             }
+            applied = runCatching { audio.setRingerMode(mode) }.isSuccess
+            if (mode == AudioManager.RINGER_MODE_NORMAL) {
+                runCatching {
+                    audio.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_UNMUTE, 0)
+                }
+            }
         }
-        return "$label mode set"
+        return when {
+            !applied -> "FAILED to set $label mode"
+            silent && !policyGranted ->
+                "$label mode set (ring/notification muted; grant Notification access for full silence)"
+            else -> "$label mode set"
+        }
+    }
+
+    /** Without Notification policy access, true Silent can't be entered via
+     * DND; mute the ring and notification streams as a best effort and
+     * remember the previous volumes so they can be restored later. */
+    private fun muteRingAndNotificationStreams(context: Context, audio: AudioManager) {
+        val prefs = context.getSharedPreferences(ShortcutStore.PREFS, Context.MODE_PRIVATE)
+        val ringVol = audio.getStreamVolume(AudioManager.STREAM_RING)
+        val notifVol = audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION)
+        prefs.edit()
+            .putInt(KEY_SILENT_RING_VOL, ringVol)
+            .putInt(KEY_SILENT_NOTIF_VOL, notifVol)
+            .apply()
+        runCatching { audio.setStreamVolume(AudioManager.STREAM_RING, 0, 0) }
+        runCatching { audio.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 0, 0) }
+    }
+
+    /** Restore stream volumes that were muted for Silent (if any). */
+    private fun restoreRingAndNotificationStreams(context: Context, audio: AudioManager) {
+        val prefs = context.getSharedPreferences(ShortcutStore.PREFS, Context.MODE_PRIVATE)
+        val ringVol = prefs.getInt(KEY_SILENT_RING_VOL, -1)
+        val notifVol = prefs.getInt(KEY_SILENT_NOTIF_VOL, -1)
+        if (ringVol < 0 && notifVol < 0) return
+        runCatching { audio.setStreamVolume(AudioManager.STREAM_RING, ringVol, 0) }
+        runCatching { audio.setStreamVolume(AudioManager.STREAM_NOTIFICATION, notifVol, 0) }
+        prefs.edit()
+            .remove(KEY_SILENT_RING_VOL)
+            .remove(KEY_SILENT_NOTIF_VOL)
+            .apply()
     }
 
     private fun cycleRinger(context: Context, count: Int): String {
-        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            ?: return "Audio service unavailable"
-        // Ordered cycle: Ring -> Vibrate -> Silent (only the first [count] modes).
         val modes = intArrayOf(
             AudioManager.RINGER_MODE_NORMAL,
             AudioManager.RINGER_MODE_VIBRATE,
             AudioManager.RINGER_MODE_SILENT,
-        ).take(count)
-        val current = audio.ringerMode
-        val idx = modes.indexOf(current)
-        val next = modes[(idx + 1) % modes.size]
+        ).take(count.coerceIn(2, 3))
+        // Use a persisted index: OEMs often report a stale ringerMode, which
+        // previously trapped the cycle on Vibrate.
+        val next = modes[ShortcutStore.nextRingerIndex(context, modes.size)]
         val label = when (next) {
             AudioManager.RINGER_MODE_VIBRATE -> "Vibrate"
             AudioManager.RINGER_MODE_SILENT -> "Silent"
             else -> "Ring"
         }
         return setRingerMode(context, next, "$label (cycled)")
+    }
+
+    /** Last shade state produced by our own toggle calls — no screen reading. */
+    @Volatile
+    private var lastShadeOpen = false
+
+    private fun toggleShade(expandAction: Int, label: String): String {
+        return if (lastShadeOpen) {
+            val result = globalAction(
+                AccessibilityServiceConst.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE,
+                "Closed $label",
+            )
+            if (result.startsWith("Closed")) lastShadeOpen = false
+            result
+        } else {
+            val result = globalAction(expandAction, "Expanded $label")
+            if (result.startsWith("Expanded")) lastShadeOpen = true
+            result
+        }
     }
 
     private fun toggleFlashlight(context: Context, force: Boolean?): String {
@@ -518,40 +651,20 @@ object ActionExecutor {
     private fun ctrlKey(keyCode: Int, label: String): String =
         injectKey(keyCode, KeyEvent.META_CTRL_ON, label)
 
-    private fun ctrlShiftKey(keyCode: Int, label: String): String =
-        injectKey(keyCode, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON, label)
-
     private fun selectWordKey(label: String): String =
         injectKey(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON, label)
 
-    private fun keyboardVisibility(context: Context, show: Boolean): String {
-        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            ?: return "No input method service"
-        return try {
-            if (show) {
-                imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
-                "Keyboard shown"
-            } else {
-                imm.toggleSoftInput(InputMethodManager.HIDE_IMPLICIT_ONLY, 0)
-                "Keyboard hidden"
-            }
-        } catch (e: Exception) {
-            "FAILED: ${e.message}"
+    /** IME calls need an Activity window token; KeyboardControlActivity provides one. */
+    private fun keyboardControl(context: Context, mode: String): String {
+        val intent = Intent(context, KeyboardControlActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            putExtra(KeyboardControlActivity.EXTRA_MODE, mode)
         }
-    }
-
-    private fun toggleKeyboard(context: Context): String {
-        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            ?: return "No input method service"
-        imm.toggleSoftInput(0, 0)
-        return "Keyboard toggled"
-    }
-
-    private fun switchKeyboard(context: Context): String {
-        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            ?: return "No input method service"
-        runCatching { imm.showInputMethodPicker() }
-        return "Opened keyboard picker"
+        return if (launchIntent(context, intent)) {
+            KeyboardControlActivity.resultLabel(mode)
+        } else {
+            "FAILED to control keyboard"
+        }
     }
 
     private fun setVariable(context: Context, param: String?, modify: Boolean): String {

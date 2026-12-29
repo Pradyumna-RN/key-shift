@@ -35,8 +35,7 @@ object ActionCatalog {
         ActionDef(ShortcutActions.LAUNCH_APP_SHORTCUT, "Launch app shortcut", GROUP_APPS, "Activity class (optional)"),
         ActionDef(ShortcutActions.OPEN_URL, "Open URL", GROUP_APPS, "https://..."),
         ActionDef(ShortcutActions.SEND_INTENT, "Send intent", GROUP_APPS, "android.intent.action..."),
-        ActionDef(ShortcutActions.LAUNCH_VOICE_ASSISTANT, "Launch voice assistant", GROUP_APPS),
-        ActionDef(ShortcutActions.LAUNCH_DEVICE_ASSISTANT, "Launch device assistant", GROUP_APPS),
+        ActionDef(ShortcutActions.LAUNCH_VOICE_ASSISTANT, "System voice assistant", GROUP_APPS),
         ActionDef(ShortcutActions.OPEN_CAMERA, "Open camera", GROUP_APPS),
         ActionDef(ShortcutActions.OPEN_SETTINGS, "Open settings", GROUP_APPS),
 
@@ -57,11 +56,11 @@ object ActionCatalog {
         ActionDef(ShortcutActions.FLASHLIGHT_BRIGHTNESS, "Change flashlight brightness", GROUP_FLASHLIGHT),
 
         // Volume & ringer
-        ActionDef(ShortcutActions.VOLUME_UP, "Volume up", GROUP_VOLUME),
-        ActionDef(ShortcutActions.VOLUME_DOWN, "Volume down", GROUP_VOLUME),
-        ActionDef(ShortcutActions.SHOW_VOLUME_DIALOG, "Show volume dialog", GROUP_VOLUME),
-        ActionDef(ShortcutActions.INCREASE_STREAM, "Increase stream", GROUP_VOLUME),
-        ActionDef(ShortcutActions.DECREASE_STREAM, "Decrease stream", GROUP_VOLUME),
+        ActionDef(ShortcutActions.VOLUME_UP, "Volume up (with slider)", GROUP_VOLUME),
+        ActionDef(ShortcutActions.VOLUME_DOWN, "Volume down (with slider)", GROUP_VOLUME),
+        ActionDef(ShortcutActions.SHOW_VOLUME_DIALOG, "Show media volume dialog", GROUP_VOLUME),
+        ActionDef(ShortcutActions.INCREASE_STREAM, "Increase media volume (silent)", GROUP_VOLUME),
+        ActionDef(ShortcutActions.DECREASE_STREAM, "Decrease media volume (silent)", GROUP_VOLUME),
         ActionDef(ShortcutActions.CYCLE_RINGER, "Cycle ringer modes (Normal, Vibrate, Silent)", GROUP_VOLUME),
         ActionDef(ShortcutActions.CHANGE_RINGER, "Change ringer mode", GROUP_VOLUME, "ring / vibrate / silent"),
         ActionDef(ShortcutActions.CYCLE_RINGER_NORMAL_VIBRATE, "Cycle ringer modes (Normal, Vibrate)", GROUP_VOLUME),
@@ -81,42 +80,23 @@ object ActionCatalog {
         // Media
         ActionDef(ShortcutActions.PLAY_SOUND, "Play sound", GROUP_MEDIA),
         ActionDef(ShortcutActions.MEDIA_PAUSE, "Pause media playback", GROUP_MEDIA),
-        ActionDef(ShortcutActions.MEDIA_PAUSE_APP, "Pause media playback for an app", GROUP_MEDIA),
         ActionDef(ShortcutActions.MEDIA_RESUME, "Resume media playback", GROUP_MEDIA),
-        ActionDef(ShortcutActions.MEDIA_RESUME_APP, "Resume media playback for an app", GROUP_MEDIA),
         ActionDef(ShortcutActions.MEDIA_PLAY_PAUSE, "Play/Pause media playback", GROUP_MEDIA),
-        ActionDef(ShortcutActions.MEDIA_PLAY_PAUSE_APP, "Play/Pause media playback for an app", GROUP_MEDIA),
         ActionDef(ShortcutActions.MEDIA_NEXT, "Next track", GROUP_MEDIA),
-        ActionDef(ShortcutActions.MEDIA_NEXT_APP, "Next track for an app", GROUP_MEDIA),
         ActionDef(ShortcutActions.MEDIA_PREVIOUS, "Previous track", GROUP_MEDIA),
-        ActionDef(ShortcutActions.MEDIA_PREVIOUS_APP, "Previous track for an app", GROUP_MEDIA),
         ActionDef(ShortcutActions.MEDIA_FAST_FORWARD, "Fast forward", GROUP_MEDIA),
-        ActionDef(ShortcutActions.MEDIA_FAST_FORWARD_APP, "Fast forward for an app", GROUP_MEDIA),
         ActionDef(ShortcutActions.MEDIA_REWIND, "Rewind", GROUP_MEDIA),
-        ActionDef(ShortcutActions.MEDIA_REWIND_APP, "Rewind for an app", GROUP_MEDIA),
         ActionDef(ShortcutActions.MEDIA_STOP, "Stop media", GROUP_MEDIA),
-        ActionDef(ShortcutActions.MEDIA_STOP_APP, "Stop media for an app", GROUP_MEDIA),
-        ActionDef(ShortcutActions.MEDIA_STEP_FORWARD, "Step media forward", GROUP_MEDIA),
-        ActionDef(ShortcutActions.MEDIA_STEP_FORWARD_APP, "Step media forward for an app", GROUP_MEDIA),
-        ActionDef(ShortcutActions.MEDIA_STEP_BACKWARD, "Step media backward", GROUP_MEDIA),
-        ActionDef(ShortcutActions.MEDIA_STEP_BACKWARD_APP, "Step media backward for an app", GROUP_MEDIA),
 
         // Interface
         ActionDef(ShortcutActions.LOCK_DEVICE, "Lock device", GROUP_INTERFACE),
-        ActionDef(ShortcutActions.SLEEP_WAKE, "Sleep/wake device", GROUP_INTERFACE),
-        ActionDef(ShortcutActions.SECURE_LOCK, "Secure lock device", GROUP_INTERFACE),
+        ActionDef(ShortcutActions.SLEEP_WAKE, "Lock / wake screen", GROUP_INTERFACE),
 
         // Keyboard
-        ActionDef(ShortcutActions.CUT, "Cut", GROUP_KEYBOARD),
-        ActionDef(ShortcutActions.COPY, "Copy", GROUP_KEYBOARD),
-        ActionDef(ShortcutActions.PASTE, "Paste", GROUP_KEYBOARD),
         ActionDef(ShortcutActions.MOVE_CURSOR, "Move cursor", GROUP_KEYBOARD),
-        ActionDef(ShortcutActions.SELECT_WORD, "Select word at cursor", GROUP_KEYBOARD),
-        ActionDef(ShortcutActions.SELECT_ALL, "Select all text", GROUP_KEYBOARD),
         ActionDef(ShortcutActions.TOGGLE_KEYBOARD, "Toggle keyboard", GROUP_KEYBOARD),
         ActionDef(ShortcutActions.SHOW_KEYBOARD, "Show keyboard", GROUP_KEYBOARD),
         ActionDef(ShortcutActions.HIDE_KEYBOARD, "Hide keyboard", GROUP_KEYBOARD),
-        ActionDef(ShortcutActions.KEYBOARD_ENTER, "Keyboard enter/send", GROUP_KEYBOARD),
         ActionDef(ShortcutActions.SWITCH_KEYBOARD, "Switch keyboard", GROUP_KEYBOARD),
         ActionDef(ShortcutActions.CYCLE_KEYBOARD_LANGUAGE, "Cycle keyboard language", GROUP_KEYBOARD),
         ActionDef(ShortcutActions.CYCLE_KEYBOARDS, "Cycle through keyboards", GROUP_KEYBOARD),
@@ -127,7 +107,6 @@ object ActionCatalog {
 
         // Notifications
         ActionDef(ShortcutActions.SHOW_MESSAGE, "Show on-screen message", GROUP_NOTIFICATIONS, "Message text"),
-        ActionDef(ShortcutActions.VIBRATE, "Vibrate", GROUP_NOTIFICATIONS),
 
         // Special
         ActionDef(ShortcutActions.DO_NOTHING, "Do nothing", GROUP_SPECIAL),

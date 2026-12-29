@@ -872,7 +872,15 @@ class PowerButtonAccessibilityService : AccessibilityService() {
         )
     }
 
+    private var lastWindowLogAt = 0L
+
     private fun recordWindowEvent(pkg: String, cls: String, text: String) {
+        // Settings generates a burst of window events; avoid main-thread
+        // SharedPreferences churn that can stall the accessibility service.
+        if (pkg == "com.android.settings") return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastWindowLogAt < 350L) return
+        lastWindowLogAt = now
         val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
         val prefs = getSharedPreferences(DEBUG_PREFS, Context.MODE_PRIVATE)
         val prior = prefs.getString("window_log", "") ?: ""

@@ -1,5 +1,6 @@
 package com.example.power_remapper_app_new
 
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -66,6 +67,14 @@ class MainActivity : FlutterActivity() {
                     }
                     "openBatteryOptimizationSettings" -> {
                         openBatteryOptimizationSettings()
+                        result.success(null)
+                    }
+                    "openNotificationPolicySettings" -> {
+                        openNotificationPolicySettings()
+                        result.success(null)
+                    }
+                    "openNotificationAccessSettings" -> {
+                        openNotificationAccessSettings()
                         result.success(null)
                     }
                     "openAssistantSettings" -> {
@@ -206,6 +215,19 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Let the accessibility service reuse this visible activity for
+        // ringer/volume actions instead of launching a second activity
+        // (which causes a screen flash).
+        ActionExecutor.currentActivity = this
+    }
+
+    override fun onPause() {
+        super.onPause()
+        ActionExecutor.currentActivity = null
+    }
+
     override fun onDestroy() {
         HardwareKeyBus.listener = null
         super.onDestroy()
@@ -226,11 +248,23 @@ class MainActivity : FlutterActivity() {
         }
 
         val isAccessibility = isAccessibilityServiceEnabled()
+        val hasDndAccess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+                ?.isNotificationPolicyAccessGranted == true
+        } else {
+            true
+        }
+
+        val hasNotificationAccess = Settings.Secure.getString(
+            contentResolver, "enabled_notification_listeners"
+        )?.contains(packageName) == true
 
         return mapOf(
             "accessibility" to isAccessibility,
             "overlay" to canOverlay,
-            "batteryOptimization" to isBatteryIgnored
+            "batteryOptimization" to isBatteryIgnored,
+            "dndAccess" to hasDndAccess,
+            "notificationAccess" to hasNotificationAccess
         )
     }
 
@@ -344,6 +378,30 @@ class MainActivity : FlutterActivity() {
             } catch (ex: Exception) {
                 Log.e(TAG, "Failed to open battery optimization settings", ex)
             }
+        }
+    }
+
+    private fun openNotificationPolicySettings() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to open Do Not Disturb access settings", e)
+        }
+    }
+
+    private fun openNotificationAccessSettings() {
+        try {
+            val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to open notification access settings", e)
         }
     }
 

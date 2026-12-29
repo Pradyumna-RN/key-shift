@@ -204,6 +204,12 @@ class PlatformService {
   static Future<void> openAssistantSettings() =>
       _invoke('openAssistantSettings');
 
+  static Future<void> openNotificationPolicySettings() =>
+      _invoke('openNotificationPolicySettings');
+
+  static Future<void> openNotificationAccessSettings() =>
+      _invoke('openNotificationAccessSettings');
+
   static Future<void> _invoke(String method, [Object? args]) async {
     try {
       await _channel.invokeMethod(method, args);
@@ -348,6 +354,120 @@ class _KeyShiftHomeScreenState extends State<KeyShiftHomeScreen>
                       ),
                     ],
                   ),
+                ),
+                const SizedBox(height: 12),
+                FutureBuilder<Map<String, bool>>(
+                  future: PlatformService.checkAllPermissions(),
+                  builder: (context, snapshot) {
+                    final granted = snapshot.data?['dndAccess'] == true;
+                    return Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      decoration: BoxDecoration(
+                        color: KeyShiftColors.bg,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.do_not_disturb_on_total_silence,
+                              color: granted
+                                  ? KeyShiftColors.lime
+                                  : KeyShiftColors.muted,
+                              size: 20),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('Do Not Disturb access',
+                                    style: TextStyle(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w600,
+                                        color: KeyShiftColors.white)),
+                                Text(
+                                  granted
+                                      ? 'Granted — Silent / ringer cycling works'
+                                      : 'Optional on some phones',
+                                  style: const TextStyle(
+                                      fontSize: 13,
+                                      color: KeyShiftColors.muted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () async {
+                              await PlatformService
+                                  .openNotificationPolicySettings();
+                              if (context.mounted) {
+                                setSheetState(() {});
+                              }
+                            },
+                            child: Text(granted ? 'Granted' : 'Grant',
+                                style: const TextStyle(
+                                    color: KeyShiftColors.lime,
+                                    fontWeight: FontWeight.w700)),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 12),
+                FutureBuilder<Map<String, bool>>(
+                  future: PlatformService.checkAllPermissions(),
+                  builder: (context, snapshot) {
+                    final granted = snapshot.data?['notificationAccess'] == true;
+                    return Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      decoration: BoxDecoration(
+                        color: KeyShiftColors.bg,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.notifications_active_outlined,
+                              color: granted
+                                  ? KeyShiftColors.lime
+                                  : KeyShiftColors.muted,
+                              size: 20),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('Notification access',
+                                    style: TextStyle(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w600,
+                                        color: KeyShiftColors.white)),
+                                Text(
+                                  granted
+                                      ? 'Granted — enables DND on Vivo/OriginOS'
+                                      : 'Needed for DND / Silent on some phones',
+                                  style: const TextStyle(
+                                      fontSize: 13,
+                                      color: KeyShiftColors.muted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () async {
+                              await PlatformService
+                                  .openNotificationAccessSettings();
+                              if (context.mounted) {
+                                setSheetState(() {});
+                              }
+                            },
+                            child: Text(granted ? 'Granted' : 'Grant',
+                                style: const TextStyle(
+                                    color: KeyShiftColors.lime,
+                                    fontWeight: FontWeight.w700)),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 12),
                 const Text(

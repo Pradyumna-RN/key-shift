@@ -544,30 +544,80 @@ class _ShortcutEditorState extends State<ShortcutEditor> {
                           if (_paramHint != null) ...[
                             Container(
                                 height: 1, color: KeyShiftColors.divider),
-                            SizedBox(
-                              height: 52,
-                              child: Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 18),
-                                child: Center(
-                                  child: TextField(
-                                    controller: _paramCtrl,
-                                    style: const TextStyle(
-                                        fontSize: 16,
-                                        color: KeyShiftColors.white),
-                                    decoration: InputDecoration(
-                                      hintText: _paramHint,
-                                      hintStyle: const TextStyle(
+                            if (_action == kActionChangeRinger)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                    18, 12, 18, 14),
+                                child: Wrap(
+                                  spacing: 10,
+                                  runSpacing: 8,
+                                  children:
+                                      const ['ring', 'vibrate', 'silent'].map(
+                                    (mode) {
+                                      final selected =
+                                          _paramCtrl.text.trim().toLowerCase() ==
+                                              mode;
+                                      return BouncingPressable(
+                                        scaleTarget: 0.97,
+                                        onTap: () {
+                                          HapticFeedback.selectionClick();
+                                          setState(
+                                              () => _paramCtrl.text = mode);
+                                        },
+                                        child: Container(
+                                          padding:
+                                              const EdgeInsets.symmetric(
+                                                  horizontal: 18,
+                                                  vertical: 10),
+                                          decoration: BoxDecoration(
+                                            color: selected
+                                                ? KeyShiftColors.lime
+                                                : KeyShiftColors.bg,
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                          ),
+                                          child: Text(
+                                            mode[0].toUpperCase() +
+                                                mode.substring(1),
+                                            style: TextStyle(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w700,
+                                              color: selected
+                                                  ? KeyShiftColors.bg
+                                                  : KeyShiftColors.white,
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ).toList(),
+                                ),
+                              )
+                            else
+                              SizedBox(
+                                height: 52,
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 18),
+                                  child: Center(
+                                    child: TextField(
+                                      controller: _paramCtrl,
+                                      style: const TextStyle(
                                           fontSize: 16,
-                                          color: KeyShiftColors.muted),
-                                      border: InputBorder.none,
-                                      isDense: true,
-                                      contentPadding: EdgeInsets.zero,
+                                          color: KeyShiftColors.white),
+                                      decoration: InputDecoration(
+                                        hintText: _paramHint,
+                                        hintStyle: const TextStyle(
+                                            fontSize: 16,
+                                            color: KeyShiftColors.muted),
+                                        border: InputBorder.none,
+                                        isDense: true,
+                                        contentPadding: EdgeInsets.zero,
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
                           ],
                           if (_action == kActionLaunchApp) ...[
                             Container(
