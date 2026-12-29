@@ -143,7 +143,7 @@ data class ShortcutConfig(
             if (arr != null) {
                 for (i in 0 until arr.length()) {
                     val k = arr.optString(i)
-                    if (k in TriggerKeys.ALL) keys.add(k)
+                    if (TriggerKeys.isSupported(k)) keys.add(k)
                 }
             }
             if (id.isEmpty() || mode.isEmpty() || action.isEmpty() || keys.isEmpty()) {

@@ -2,6 +2,8 @@ package com.example.power_remapper_app_new
 
 import org.json.JSONArray
 import org.json.JSONObject
+import android.view.KeyEvent
+import java.util.Locale
 
 /**
  * A user-recorded hardware trigger: an ordered list of steps.
@@ -80,6 +82,19 @@ object TriggerKeys {
         android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> MEDIA_REWIND
         else -> null
     }
+
+    /**
+     * Key name for any button emitted by a connected input device that does
+     * not have a fixed friendly name, e.g. KEY_BUTTON_1, KEY_A, KEY_3.
+     * Only buttons actually pressed while recording are shown in the editor.
+     */
+    fun dynamicKey(keyCode: Int): String =
+        "KEY_" + KeyEvent.keyCodeToString(keyCode)
+            .removePrefix("KEYCODE_")
+            .uppercase(Locale.ROOT)
+
+    /** Both the fixed named keys and dynamically recorded device buttons. */
+    fun isSupported(key: String): Boolean = key in ALL || key.startsWith("KEY_")
 }
 
 data class TriggerStep(
@@ -97,7 +112,7 @@ data class TriggerStep(
             val keys = mutableSetOf<String>()
             for (i in 0 until arr.length()) {
                 val key = arr.optString(i)
-                if (key in TriggerKeys.ALL) keys.add(key)
+                if (TriggerKeys.isSupported(key)) keys.add(key)
             }
             if (keys.isEmpty()) return null
             val holdMs = (obj.optLong("holdMs", 400L)).coerceIn(0L, 10_000L)

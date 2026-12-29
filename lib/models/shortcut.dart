@@ -82,6 +82,11 @@ const List<String> kAllKeys = [
   kKeyMediaRewind,
 ];
 
+/// Any button from a connected device is valid: either one of the fixed
+/// [kAllKeys] names, or a dynamically recorded `KEY_*` keycode name.
+bool isValidKey(String key) =>
+    kAllKeys.contains(key) || key.startsWith('KEY_');
+
 String keyLabel(String key) => switch (key) {
       kKeyPower => 'Power',
       kKeyVolUp => 'Vol Up',
@@ -106,7 +111,9 @@ String keyLabel(String key) => switch (key) {
       kKeyMediaPrevious => 'Media Previous',
       kKeyMediaFastForward => 'Media Fast Forward',
       kKeyMediaRewind => 'Media Rewind',
-      _ => key,
+      _ => key.startsWith('KEY_')
+          ? key.substring(4).replaceAll('_', ' ')
+          : key,
     };
 
 /// Compact label used on key chips in the v2 UI.

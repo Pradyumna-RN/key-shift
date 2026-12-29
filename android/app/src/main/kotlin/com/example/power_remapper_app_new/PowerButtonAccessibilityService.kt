@@ -225,7 +225,12 @@ class PowerButtonAccessibilityService : AccessibilityService() {
     // ── Event entry point ──────────────────────────────────────────────────
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        val key = TriggerKeys.fromKeyCode(event.keyCode) ?: return super.onKeyEvent(event)
+        // Named built-in keys always work. For connected external devices,
+        // capture any keycode so only buttons actually pressed while
+        // recording appear in the editor (no hardcoded key whitelist).
+        val key = TriggerKeys.fromKeyCode(event.keyCode)
+            ?: if (event.device?.isVirtual == false) TriggerKeys.dynamicKey(event.keyCode)
+            else return super.onKeyEvent(event)
         val isDown = event.action == KeyEvent.ACTION_DOWN
         val isUp = event.action == KeyEvent.ACTION_UP
         if (!isDown && !isUp) return super.onKeyEvent(event)

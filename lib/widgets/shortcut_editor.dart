@@ -64,6 +64,9 @@ class _ShortcutEditorState extends State<ShortcutEditor> {
     _isLong = existingMode == kModeSingleLong ||
         existingMode == kModeLongTogether;
     _keys = List<String>.from(widget.existing?.keys ?? const []);
+    _recordedDeviceKeys.addAll(_keys.where(
+      (k) => k != kKeyVolUp && k != kKeyVolDown && k != kKeyPower,
+    ));
     _action = widget.existing?.action ?? kActionOpenApp;
     _packageName = widget.existing?.packageName;
     _nameCtrl.text = widget.existing?.name ?? '';
@@ -99,7 +102,7 @@ class _ShortcutEditorState extends State<ShortcutEditor> {
       final map = jsonDecode(json) as Map<String, dynamic>;
       if (map['action'] == 'down') {
         final key = map['key'] as String?;
-        if (key != null && kAllKeys.contains(key) && mounted) {
+        if (key != null && isValidKey(key) && mounted) {
           if (key != kKeyVolUp && key != kKeyVolDown && key != kKeyPower) {
             _recordedDeviceKeys.add(key);
           }
