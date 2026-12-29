@@ -186,9 +186,24 @@ object ShortcutStore {
 
     private fun load(context: Context): List<ShortcutConfig> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (!prefs.contains(KEY_SHORTCUTS)) {
-            // Fresh install: start with no shortcuts.
+
+        // Check app version code – if it's the first run or the version changed,
+        // clear old shortcuts so a fresh install starts empty (auto-restore safe).
+        val currentVersion = try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionCode
+        } catch (_: Exception) {
+            0
+        }
+        val storedVersion = prefs.getInt("app_version", 0)
+        if (storedVersion != currentVersion) {
+            // Version changed or never stored: wipe shortcuts and record new version.
             saveShortcuts(context, emptyList())
+            prefs.edit().putInt("app_version", currentVersion).apply()
+            return emptyList()
+        }
+
+        if (!prefs.contains(KEY_SHORTCUTS)) {
+            // Fresh install (same version, no auto-restore): start with no shortcuts.
             return emptyList()
         }
         val json = prefs.getString(KEY_SHORTCUTS, EMPTY_JSON) ?: EMPTY_JSON
